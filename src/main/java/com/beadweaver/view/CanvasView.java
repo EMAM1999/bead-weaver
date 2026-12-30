@@ -1,11 +1,15 @@
 package com.beadweaver.view;
 
+import com.beadweaver.controller.CellTiler;
 import com.beadweaver.controller.ThreadRouter;
+import com.beadweaver.model.BaseCell;
 import com.beadweaver.model.BeadInstance;
 import com.beadweaver.model.BeadType;
+import com.beadweaver.model.CellInstance;
 import com.beadweaver.model.Project;
 import com.beadweaver.model.ThreadPath;
 import com.beadweaver.model.ThreadType;
+import com.beadweaver.model.TilingRule;
 import com.beadweaver.model.Vec2;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -22,16 +26,22 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class CanvasView extends Pane {
 
+       private final java.util.List<BeadInstance> multiSelected = new java.util.ArrayList<BeadInstance>();
+       private javafx.scene.control.Label toast; // optional — simplest is a timed Label on the Pane
        private final Canvas canvas = new Canvas(900 , 700);
        private final Project project;
-       private final Map<String , BeadType> typeById = new HashMap<String , BeadType>();
-       private final Map<String , ThreadType> threadTypeById = new HashMap<String , ThreadType>();
+       private final Map<String , BeadType> typeById = new HashMap<>();
+       private final Map<String , ThreadType> threadTypeById = new HashMap<>();
        private Runnable onChanged;
+// multi-select support
+       private final java.util.Set<String> multiSelect = new java.util.HashSet<>();
 
+// in Select-tool press: shift-click toggles membership
        public enum Tool {
               SELECT, THREAD, ERASE
        }
@@ -89,13 +99,28 @@ public class CanvasView extends Pane {
                      Dragboard db = e.getDragboard();
                      boolean ok = false;
                      if ( db.hasString() ) {
-                            BeadType t = typeById.get(db.getString());
-                            if ( t != null ) {
-                                   project.beads.add(new BeadInstance("b" + System.nanoTime() ,
-                                           db.getString() , e.getX() , e.getY()));
+                            String payload = db.getString();
+                            if ( payload.startsWith("bead:") ) {
+                                   String typeId = payload.substring("bead:".length());
+                                   BeadType t = typeById.get(typeId);
+                                   if ( t != null ) {
+                                          project.beads.add(new BeadInstance("b" + System.nanoTime() ,
+                                                  typeId , e.getX() , e.getY()));
+                                          ok = true;
+                                   }
+                            } else if ( payload.startsWith("cell:") ) {
+                                   String cellId = payload.substring("cell:".length());
+                                   BaseCell cell = findCell(cellId);
+                                   if ( cell != null ) {
+                                          CellInstance ci = CellTiler.instantiate(cell , e.getX() , e.getY());
+                                          project.cellInstances.add(ci);
+                                          flattenInstanceIntoProject(ci);
+                                          ok = true;
+                                   }
+                            }
+                            if ( ok ) {
                                    redraw();
                                    fireChanged();
-                                   ok = true;
                             }
                      }
                      e.setDropCompleted(ok);
@@ -107,6 +132,40 @@ public class CanvasView extends Pane {
               setOnMouseReleased(this::onReleased);
 
               redraw();
+       }
+
+
+       public void placeTiledCell(BaseCell cell , TilingRule rule , double originX , double originY) {
+              List<CellInstance> list = CellTiler.tile(cell , rule , originX , originY);
+              project.cellInstances.addAll(list);
+              for ( CellInstance ci : list ) {
+                     flattenInstanceIntoProject(ci);
+              }
+              redraw();
+              fireChanged();
+       }
+
+
+       private BaseCell findCell(String id) {
+              for ( BaseCell c : project.cells ) {
+                     if ( c.id.equals(id) ) {
+                            return c;
+                     }
+              }
+              return null;
+       }
+
+
+       /**
+        An instance stores its own bead copies, but we render from the project's
+        flat bead list so hit-testing, threading, and selection all keep working.
+        This copies the instance's beads + thread into the project.
+        */
+       private void flattenInstanceIntoProject(CellInstance ci) {
+              project.beads.addAll(ci.beads);
+              if ( ci.internalThread != null ) {
+                     project.threads.add(ci.internalThread);
+              }
        }
 
 
@@ -196,6 +255,21 @@ public class CanvasView extends Pane {
 
        // ---- hit testing ----
        private BeadInstance beadAt(double x , double y) {
+              // cell-instance beads first (they're above loose beads)
+              for ( int ci = project.cellInstances.size() - 1 ; ci >= 0 ; ci-- ) {
+                     java.util.List<BeadInstance> list = project.cellInstances.get(ci).beads;
+                     for ( int i = list.size() - 1 ; i >= 0 ; i-- ) {
+                            BeadInstance b = list.get(i);
+                            BeadType t = typeById.get(b.typeId);
+                            if ( t == null ) {
+                                   continue;
+                            }
+                            double dx = x - b.x, dy = y - b.y;
+                            if ( dx * dx + dy * dy <= t.size * t.size ) {
+                                   return b;
+                            }
+                     }
+              }
               for ( int i = project.beads.size() - 1 ; i >= 0 ; i-- ) {
                      BeadInstance b = project.beads.get(i);
                      BeadType t = typeById.get(b.typeId);
@@ -253,6 +327,18 @@ public class CanvasView extends Pane {
                      }
                      BeadInstance hit = beadAt(e.getX() , e.getY());
                      if ( hit != null ) {
+                            if ( e.isShiftDown() ) {
+                                   if ( multiSelected.contains(hit) ) {
+                                          multiSelected.remove(hit);
+                                   } else {
+                                          multiSelected.add(hit);
+                                   }
+                                   selectedBead = hit;
+                                   redraw();
+                                   return;
+                            }
+                            // normal single select — clear multi
+                            multiSelected.clear();
                             selectedBead = hit;
                             dragMode = DragMode.MOVE_BEAD;
                             dragOffsetX = e.getX() - hit.x;
@@ -260,8 +346,9 @@ public class CanvasView extends Pane {
                             project.beads.remove(hit);
                             project.beads.add(hit);
                             redraw();
-                     } else {
+                     } else if ( !e.isShiftDown() ) {
                             selectedBead = null;
+                            multiSelected.clear();
                             redraw();
                      }
                      return;
@@ -278,6 +365,56 @@ public class CanvasView extends Pane {
 
               if ( tool == Tool.ERASE ) {
                      eraseAt(e.getX() , e.getY());
+              }
+       }
+
+
+       public java.util.List<BeadInstance> getSelectedBeads() {
+              if ( !multiSelected.isEmpty() ) {
+                     return new java.util.ArrayList<BeadInstance>(multiSelected);
+              }
+              if ( selectedBead != null ) {
+                     java.util.List<BeadInstance> one = new java.util.ArrayList<BeadInstance>();
+                     one.add(selectedBead);
+                     return one;
+              }
+              return new java.util.ArrayList<BeadInstance>();
+       }
+
+
+       public void clearMultiSelect() {
+              multiSelected.clear();
+              redraw();
+       }
+
+
+       public void showToast(String msg) {
+              if ( toast == null ) {
+                     toast = new javafx.scene.control.Label();
+                     toast.setStyle("-fx-background-color: rgba(0,0,0,0.75); -fx-text-fill: white; "
+                             + "-fx-padding: 6 10; -fx-background-radius: 6;");
+                     getChildren().add(toast);
+              }
+              toast.setText(msg);
+              toast.setVisible(true);
+              final long token = System.nanoTime();
+              final javafx.animation.PauseTransition pt
+                      = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(2));
+              pt.setOnFinished(ev -> toast.setVisible(false));
+              pt.play();
+       }
+
+
+       private void bringToFront(BeadInstance hit) {
+              if ( project.beads.remove(hit) ) {
+                     project.beads.add(hit);
+                     return;
+              }
+              for ( CellInstance ci : project.cellInstances ) {
+                     if ( ci.beads.remove(hit) ) {
+                            ci.beads.add(hit);
+                            return;
+                     }
               }
        }
 
@@ -532,26 +669,40 @@ public class CanvasView extends Pane {
                             g.setLineWidth(1);
                             g.strokeOval(b.x - t.size , b.y - t.size , 2 * t.size , 2 * t.size);
                      }
+                     for ( CellInstance ci : project.cellInstances ) {
+                            // draw instance's internal threads first (under its beads)
+                            for ( ThreadPath tp : project.threads ) {
+                                   drawThread(g , tp , false);
+                            }
+                            for ( BeadInstance b : ci.beads ) {
+                                   BeadType t = typeById.get(b.typeId);
+                                   if ( t == null ) {
+                                          continue;
+                                   }
+                                   BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
+                            }
+                     }
 
                      // thread: ONLY the in-hole segments, thick + bright
-                     for ( ThreadPath tp : project.threads ) {
+                     project.threads.forEach((tp) -> {
                             ThreadType tt = threadTypeById.get(tp.typeId);
                             Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
                             double w = tt != null ? tt.thickness : 2;
                             g.setStroke(col);
                             g.setLineWidth(w + 3);
                             g.setLineCap(StrokeLineCap.ROUND);
-                            for ( ThreadPath.Pass p : tp.passes ) {
-                                   if ( !p.isBead() ) {
-                                          continue;
-                                   }
+                            tp.passes.stream().filter((p) -> !(!p.isBead())).map((p) -> {
                                    g.strokeLine(p.point.x , p.point.y , p.exit.x , p.exit.y);
+                                   return p;
+                            }).map((p) -> {
                                    // endpoint dots so the segment is visible even for tiny holes
                                    g.setFill(col);
                                    g.fillOval(p.point.x - 3 , p.point.y - 3 , 6 , 6);
+                                   return p;
+                            }).forEachOrdered((p) -> {
                                    g.fillOval(p.exit.x - 3 , p.exit.y - 3 , 6 , 6);
-                            }
-                     }
+                            });
+                     });
                      return;
               }
 
@@ -567,10 +718,31 @@ public class CanvasView extends Pane {
                      }
                      BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
               }
-
+              for ( CellInstance ci : project.cellInstances ) {
+                     // draw instance's internal threads first (under its beads)
+                     for ( ThreadPath tp : project.threads ) {
+                            drawThread(g , tp , false);
+                     }
+                     for ( BeadInstance b : ci.beads ) {
+                            BeadType t = typeById.get(b.typeId);
+                            if ( t == null ) {
+                                   continue;
+                            }
+                            BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
+                     }
+              }
               // selection + handles (Select tool)
               if ( selectedBead != null && tool == Tool.SELECT ) {
                      drawHandles(g , selectedBead);
+              }
+              for ( BeadInstance b : multiSelected ) {
+                     BeadType t = typeById.get(b.typeId);
+                     if ( t == null ) {
+                            continue;
+                     }
+                     g.setStroke(Color.web("#2ecc71"));
+                     g.setLineWidth(2);
+                     g.strokeOval(b.x - t.size - 4 , b.y - t.size - 4 , 2 * t.size + 8 , 2 * t.size + 8);
               }
        }
 

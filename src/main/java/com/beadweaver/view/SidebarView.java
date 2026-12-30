@@ -64,7 +64,7 @@ public class SidebarView extends VBox {
 
         Tab beadsTab = new Tab("Beads", buildBeadsTab());
         Tab threadTab = new Tab("Thread", new ThreadTab(project, canvasView));
-        Tab cellTab = new Tab("Cell", placeholder("Base Cell tab \u2014 M4"));
+        Tab cellTab = new Tab("Cell", new BaseCellTab(project, canvasView));
 
         tabs.getTabs().addAll(beadsTab, threadTab, cellTab);
         getChildren().add(tabs);
@@ -96,7 +96,7 @@ public class SidebarView extends VBox {
         box.setOnDragDetected(e -> {
             Dragboard db = box.startDragAndDrop(TransferMode.COPY);
             ClipboardContent cc = new ClipboardContent();
-            cc.putString(t.id);
+            cc.putString("bead:" + t.id); // <-- prefix required by CanvasView.onDragDropped
             db.setContent(cc);
             e.consume();
         });
