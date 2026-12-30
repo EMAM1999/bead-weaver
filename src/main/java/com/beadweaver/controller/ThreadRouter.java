@@ -11,7 +11,7 @@ public final class ThreadRouter {
 
     /** World-space hole endpoints (entry/exit candidates). */
     public static Vec2[] holeEndpoints(BeadInstance b, BeadType t) {
-        double hx = Math.cos(b.holeAngle), hy = Math.sin(b.holeAngle);
+        double hx = Math.cos(b.rotation), hy = Math.sin(b.rotation);
         double half = t.size * HOLE_FRAC;
         return new Vec2[]{
             new Vec2(b.x - hx * half, b.y - hy * half),

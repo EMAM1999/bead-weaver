@@ -5,7 +5,7 @@ public class BeadInstance {
     public String typeId;
     public double x, y;
     public double rotation;   // radians
-    public double holeAngle;  // radians — hole axis direction (0 = horizontal)
+//    public double holeAngle;  // radians — hole axis direction (0 = horizontal)
 
     public BeadInstance() {}
 
@@ -13,6 +13,6 @@ public class BeadInstance {
         this.id = id; this.typeId = typeId;
         this.x = x; this.y = y;
         this.rotation = 0;
-        this.holeAngle = 0;
+//        this.holeAngle = 0;
     }
 }

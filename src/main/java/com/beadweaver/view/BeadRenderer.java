@@ -12,7 +12,7 @@ public final class BeadRenderer {
 
     /** Draws a bead centered at (cx, cy), rotated, with its hole slot. */
     public static void draw(GraphicsContext g, BeadType t, double cx, double cy,
-                            double rotation, double holeAngle, boolean showHole) {
+                            double rotation, boolean showHole) {
         double r = t.size;
         Color base = Color.web(t.color);
         base = base.deriveColor(0, 1, 0.5 + t.brightness * 0.7, 1);
@@ -39,7 +39,7 @@ public final class BeadRenderer {
             // hole slot — a short line through the center along holeAngle
             // (rotated by -rotation so it stays world-correct relative to bead)
             g.save();
-            g.rotate(Math.toDegrees(holeAngle - rotation));
+            g.rotate(0);
             g.setStroke(Color.rgb(0, 0, 0, 0.55));
             g.setLineWidth(Math.max(2, r * 0.18));
             g.strokeLine(-r * 0.55, 0, r * 0.55, 0);
