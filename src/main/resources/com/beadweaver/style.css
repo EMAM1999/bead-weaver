@@ -18,6 +18,7 @@
     -fx-font-size: 13px;
     -fx-cursor: hand;
 }
+
 .bulb-toggle:selected {
     -fx-background-color: #ffd54a;
     -fx-text-fill: #1e1e22;
@@ -26,13 +27,16 @@
 .tab-pane .tab-header-area .tab-header-background {
     -fx-background-color: #23232a;
 }
+
 .tab-pane .tab {
     -fx-background-color: #2a2a32;
     -fx-background-radius: 8 8 0 0;
 }
+
 .tab-pane .tab:selected {
     -fx-background-color: #3a3a46;
 }
+
 .tab-pane .tab .tab-label {
     -fx-text-fill: #cfcfe0;
     -fx-font-size: 12px;
@@ -45,10 +49,12 @@
     -fx-border-radius: 10;
     -fx-cursor: hand;
 }
+
 .bead-chip:hover {
     -fx-background-color: #33333d;
     -fx-border-color: #ffd54a;
 }
+
 .bead-chip-label {
     -fx-text-fill: #cfcfe0;
     -fx-font-size: 11px;
@@ -57,6 +63,7 @@
 .scroll-pane {
     -fx-background-color: transparent;
 }
+
 .scroll-pane .viewport {
     -fx-background-color: transparent;
 }
@@ -67,7 +74,9 @@
     -fx-font-weight: bold;
     -fx-padding: 4 0 2 0;
 }
-.thread-btn, .tool-btn {
+
+.thread-btn,
+.tool-btn {
     -fx-background-color: #2a2a32;
     -fx-text-fill: #cfcfe0;
     -fx-background-radius: 8;
@@ -75,10 +84,60 @@
     -fx-alignment: center-left;
     -fx-cursor: hand;
 }
-.thread-btn:selected, .tool-btn:selected {
+
+.thread-btn:selected,
+.tool-btn:selected {
     -fx-background-color: #3a3a46;
     -fx-border-color: #ffd54a;
     -fx-border-radius: 8;
 }
-.thread-label { -fx-text-fill: #cfcfe0; -fx-font-size: 12px; }
-.hint { -fx-text-fill: #77778a; -fx-font-size: 11px; }
+
+.thread-label {
+    -fx-text-fill: #cfcfe0;
+    -fx-font-size: 12px;
+}
+
+.hint {
+    -fx-text-fill: #77778a;
+    -fx-font-size: 11px;
+}
+
+.footer-bar {
+    -fx-background-color: rgba(35, 35, 42, 0.92);
+    -fx-background-radius: 14;
+    -fx-border-color: #3a3a46;
+    -fx-border-radius: 14;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.4), 10, 0, 0, 3);
+}
+
+.footer-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #cfcfe0;
+    -fx-font-size: 16px;
+    -fx-min-width: 36;
+    -fx-min-height: 36;
+    -fx-background-radius: 8;
+    -fx-cursor: hand;
+}
+
+.footer-btn:hover {
+    -fx-background-color: #33333d;
+}
+
+.footer-btn:selected {
+    -fx-background-color: #ffd54a;
+    -fx-text-fill: #1e1e22;
+}
+
+.zoom-slider .track {
+    -fx-background-color: #3a3a46;
+}
+
+.zoom-slider .thumb {
+    -fx-background-color: #ffd54a;
+}
+
+.zoom-label {
+    -fx-text-fill: #cfcfe0;
+    -fx-font-size: 11px;
+}

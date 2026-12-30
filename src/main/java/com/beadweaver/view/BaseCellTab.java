@@ -32,21 +32,21 @@ public class BaseCellTab extends VBox {
     private final ListView<BaseCell> cellList = new ListView<BaseCell>();
 
     // tiling rule fields
-    private final RadioButton rbGrid   = new RadioButton("Grid");
+    private final RadioButton rbGrid = new RadioButton("Grid");
     private final RadioButton rbRadial = new RadioButton("Radial");
-    private final TextField tfRows     = new TextField("2");
-    private final TextField tfCols     = new TextField("2");
+    private final TextField tfRows = new TextField("2");
+    private final TextField tfCols = new TextField("2");
     private final TextField tfSpacingX = new TextField("80");
     private final TextField tfSpacingY = new TextField("80");
-    private final TextField tfCount    = new TextField("6");
-    private final TextField tfRadius   = new TextField("120");
-    private final javafx.scene.control.CheckBox cbMirror =
-            new javafx.scene.control.CheckBox("Mirror alternate cells");
+    private final TextField tfCount = new TextField("6");
+    private final TextField tfRadius = new TextField("120");
+    private final javafx.scene.control.CheckBox cbMirror = new javafx.scene.control.CheckBox("Mirror alternate cells");
 
     public BaseCellTab(Project project, CanvasView canvasView) {
         this.project = project;
         this.canvasView = canvasView;
-        for (BeadType t : project.beadTypes) typeById.put(t.id, t);
+        for (BeadType t : project.beadTypes)
+            typeById.put(t.id, t);
 
         setSpacing(10);
         setPadding(new Insets(10));
@@ -57,8 +57,8 @@ public class BaseCellTab extends VBox {
         getChildren().add(createLabel);
 
         Label hint = new Label(
-            "Select tool: Shift+click beads to multi-select, then press Create. " +
-            "The cell's beads are stored relative to their center.");
+                "Select tool: Ctrl+click beads to multi-select, then press Create. " +
+                        "The cell's beads are stored relative to their center.");
         hint.setWrapText(true);
         hint.getStyleClass().add("hint");
         getChildren().add(hint);
@@ -76,9 +76,14 @@ public class BaseCellTab extends VBox {
 
         cellList.setPrefHeight(140);
         cellList.setCellFactory(lv -> new javafx.scene.control.ListCell<BaseCell>() {
-            @Override protected void updateItem(BaseCell c, boolean empty) {
+            @Override
+            protected void updateItem(BaseCell c, boolean empty) {
                 super.updateItem(c, empty);
-                if (empty || c == null) { setText(null); setGraphic(null); return; }
+                if (empty || c == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
+                }
                 setText(c.name + "  (" + c.beads.size() + " beads)");
                 // drag source: drag the cell onto the canvas to instantiate it
                 setOnDragDetected(ev -> {
@@ -116,13 +121,21 @@ public class BaseCellTab extends VBox {
         getChildren().add(new HBox(12, rbGrid, rbRadial));
 
         GridPane gp = new GridPane();
-        gp.setHgap(8); gp.setVgap(6); gp.setPadding(new Insets(4, 0, 0, 0));
-        gp.add(new Label("Rows"), 0, 0);      gp.add(tfRows, 1, 0);
-        gp.add(new Label("Cols"), 0, 1);      gp.add(tfCols, 1, 1);
-        gp.add(new Label("Spacing X"), 0, 2); gp.add(tfSpacingX, 1, 2);
-        gp.add(new Label("Spacing Y"), 0, 3); gp.add(tfSpacingY, 1, 3);
-        gp.add(new Label("Count"), 0, 4);     gp.add(tfCount, 1, 4);
-        gp.add(new Label("Radius"), 0, 5);    gp.add(tfRadius, 1, 5);
+        gp.setHgap(8);
+        gp.setVgap(6);
+        gp.setPadding(new Insets(4, 0, 0, 0));
+        gp.add(new Label("Rows"), 0, 0);
+        gp.add(tfRows, 1, 0);
+        gp.add(new Label("Cols"), 0, 1);
+        gp.add(tfCols, 1, 1);
+        gp.add(new Label("Spacing X"), 0, 2);
+        gp.add(tfSpacingX, 1, 2);
+        gp.add(new Label("Spacing Y"), 0, 3);
+        gp.add(tfSpacingY, 1, 3);
+        gp.add(new Label("Count"), 0, 4);
+        gp.add(tfCount, 1, 4);
+        gp.add(new Label("Radius"), 0, 5);
+        gp.add(tfRadius, 1, 5);
         gp.add(cbMirror, 0, 6, 2, 1);
         getChildren().add(gp);
 
@@ -142,13 +155,17 @@ public class BaseCellTab extends VBox {
     private void createCellFromSelection() {
         List<BeadInstance> selected = canvasView.getSelectedBeads();
         if (selected.isEmpty()) {
-            canvasView.showToast("Select beads first (Shift+click).");
+            canvasView.showToast("Select beads first (Ctrl+click).");
             return;
         }
         // center of selection
         double cx = 0, cy = 0;
-        for (BeadInstance b : selected) { cx += b.x; cy += b.y; }
-        cx /= selected.size(); cy /= selected.size();
+        for (BeadInstance b : selected) {
+            cx += b.x;
+            cy += b.y;
+        }
+        cx /= selected.size();
+        cy /= selected.size();
 
         BaseCell cell = new BaseCell("c" + System.nanoTime(),
                 "Cell " + (project.cells.size() + 1));
@@ -156,7 +173,7 @@ public class BaseCellTab extends VBox {
             BeadInstance nb = new BeadInstance("b" + System.nanoTime(),
                     b.typeId, b.x - cx, b.y - cy);
             nb.rotation = b.rotation;
-//            nb.holeAngle = b.holeAngle;
+            // nb.holeAngle = b.holeAngle;
             cell.beads.add(nb);
         }
         // copy any thread whose passes all lie within the selected beads
@@ -167,26 +184,34 @@ public class BaseCellTab extends VBox {
         cellList.getSelectionModel().select(cell);
     }
 
-    /** If a project thread goes only through selected beads, copy it into the cell. */
+    /**
+     * If a project thread goes only through selected beads, copy it into the cell.
+     */
     private ThreadPath extractInternalThread(List<BeadInstance> selected,
-                                             double cx, double cy) {
+            double cx, double cy) {
         java.util.Set<String> ids = new java.util.HashSet<String>();
-        for (BeadInstance b : selected) ids.add(b.id);
+        for (BeadInstance b : selected)
+            ids.add(b.id);
 
         for (ThreadPath tp : project.threads) {
-            if (tp.passes.isEmpty()) continue;
+            if (tp.passes.isEmpty())
+                continue;
             boolean allInside = true;
             for (ThreadPath.Pass p : tp.passes) {
-                if (p.beadId == null || !ids.contains(p.beadId)) { allInside = false; break; }
+                if (p.beadId == null || !ids.contains(p.beadId)) {
+                    allInside = false;
+                    break;
+                }
             }
-            if (!allInside) continue;
+            if (!allInside)
+                continue;
 
             ThreadPath copy = new ThreadPath("t" + System.nanoTime(), tp.typeId);
             for (ThreadPath.Pass p : tp.passes) {
                 copy.passes.add(new ThreadPath.Pass(
-                    p.beadId,
-                    new com.beadweaver.model.Vec2(p.point.x - cx, p.point.y - cy),
-                    new com.beadweaver.model.Vec2(p.exit.x  - cx, p.exit.y  - cy)));
+                        p.beadId,
+                        new com.beadweaver.model.Vec2(p.point.x - cx, p.point.y - cy),
+                        new com.beadweaver.model.Vec2(p.exit.x - cx, p.exit.y - cy)));
             }
             return copy;
         }
@@ -202,12 +227,12 @@ public class BaseCellTab extends VBox {
         TilingRule rule = new TilingRule();
         rule.type = rbRadial.isSelected() ? "radial" : "grid";
         try {
-            rule.rows     = Integer.parseInt(tfRows.getText().trim());
-            rule.cols     = Integer.parseInt(tfCols.getText().trim());
+            rule.rows = Integer.parseInt(tfRows.getText().trim());
+            rule.cols = Integer.parseInt(tfCols.getText().trim());
             rule.spacingX = Double.parseDouble(tfSpacingX.getText().trim());
             rule.spacingY = Double.parseDouble(tfSpacingY.getText().trim());
-            rule.count    = Integer.parseInt(tfCount.getText().trim());
-            rule.radius   = Double.parseDouble(tfRadius.getText().trim());
+            rule.count = Integer.parseInt(tfCount.getText().trim());
+            rule.radius = Double.parseDouble(tfRadius.getText().trim());
         } catch (NumberFormatException ex) {
             canvasView.showToast("Bad number in tiling fields.");
             return;

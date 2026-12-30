@@ -11,86 +11,128 @@ import com.beadweaver.model.ThreadPath;
 import com.beadweaver.model.ThreadType;
 import com.beadweaver.model.TilingRule;
 import com.beadweaver.model.Vec2;
+import javafx.animation.PauseTransition;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.Label;
 import javafx.scene.input.DragEvent;
 import javafx.scene.input.Dragboard;
+import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.Pane;
 import javafx.scene.paint.Color;
+import javafx.scene.paint.CycleMethod;
+import javafx.scene.paint.RadialGradient;
+import javafx.scene.paint.Stop;
 import javafx.scene.shape.StrokeLineCap;
 import javafx.scene.shape.StrokeLineJoin;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
+import javafx.util.Duration;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 public class CanvasView extends Pane {
 
-       private final java.util.List<BeadInstance> multiSelected = new java.util.ArrayList<BeadInstance>();
-       private javafx.scene.control.Label toast; // optional — simplest is a timed Label on the Pane
-       private final Canvas canvas = new Canvas(900 , 700);
-       private final Project project;
-       private final Map<String , BeadType> typeById = new HashMap<>();
-       private final Map<String , ThreadType> threadTypeById = new HashMap<>();
-       private Runnable onChanged;
-// multi-select support
-       private final java.util.Set<String> multiSelect = new java.util.HashSet<>();
-
-// in Select-tool press: shift-click toggles membership
+       // ---------- enums ----------
        public enum Tool {
-              SELECT, THREAD, ERASE
+              SELECT, THREAD, ERASE, HAND
        }
-
-       private Tool tool = Tool.SELECT;
-
-       // selection / drag (bead move + rotate, as in M3)
-       private BeadInstance selectedBead;
 
        private enum DragMode {
-              NONE, MOVE_BEAD, ROTATE_BEAD
+              NONE, MOVE_BEAD, ROTATE_BEAD, ROTATE_GROUP, PAN
        }
 
-       private DragMode dragMode = DragMode.NONE;
-       private double dragOffsetX, dragOffsetY;
-       private double dragStartAngle, dragStartBeadRotation, dragStartHoleAngle;
+       // ---------- constants ----------
+       private static final double MIN_ZOOM = 0.10;
+       private static final double MAX_ZOOM = 2.00;
        private static final double HANDLE_DIST = 26;
        private static final double HANDLE_R = 6;
+       private static final double GROUP_GAP = 8;
+       private static final double GROUP_HANDLE = 18;
 
-       // threading state
-       private ThreadPath activeThread; // the one being built by clicks
+       // ---------- model / lookup ----------
+       private final Canvas canvas = new Canvas(900, 700);
+       private final Project project;
+       private final Map<String, BeadType> typeById = new HashMap<>();
+       private final Map<String, ThreadType> threadTypeById = new HashMap<>();
+
+       // ---------- camera ----------
+       private double zoom = 1.0;
+       private double panX = 0, panY = 0;
+
+       // ---------- selection / drag ----------
+       private Tool tool = Tool.SELECT;
+       private DragMode dragMode = DragMode.NONE;
+
+       private BeadInstance selectedBead;
+       private final List<BeadInstance> multiSelected = new ArrayList<>();
+
+       private double dragOffsetX, dragOffsetY;
+       private double dragStartAngle;
+       private double dragStartBeadRotation;
+       private double dragStartHoleAngle;
+
+       private final Map<BeadInstance, Vec2> dragGroupOffsets = new HashMap<>();
+       private final Map<BeadInstance, Vec2> groupOrigPositions = new HashMap<>();
+       // private final Map<BeadInstance , Double> groupOrigHoleAngles = new
+       // HashMap<>();
+       private final Map<BeadInstance, Double> groupOrigRotations = new HashMap<>();
+       private Vec2 groupCenter;
+       private double groupDragStartAngle;
+
+       // ---------- threading ----------
+       private ThreadPath activeThread;
        private String currentThreadTypeId = "tt_white";
 
-       // track mode
+       // ---------- track mode ----------
        private boolean trackOn = false;
-       private int trackPass = 0; // which pass index of which thread is "current"
+       private int trackPass = 0;
        private ThreadPath trackThread;
 
+       // ---------- misc ----------
+       private Runnable onChanged;
+       private Label toast;
 
        public CanvasView(Project project) {
               this.project = project;
               indexTypes();
 
               getChildren().add(canvas);
-              setPrefSize(900 , 700);
+              setPrefSize(900, 700);
               setStyle("-fx-background-color: #1e1e22;");
+              setFocusTraversable(true);
 
-              widthProperty().addListener((o , a , b) -> {
+              widthProperty().addListener((o, a, b) -> {
                      canvas.setWidth(b.doubleValue());
                      redraw();
               });
-              heightProperty().addListener((o , a , b) -> {
+              heightProperty().addListener((o, a, b) -> {
                      canvas.setHeight(b.doubleValue());
                      redraw();
               });
 
-              // palette drop (unchanged)
+              installDropHandlers();
+              installMouseHandlers();
+              installScrollHandler();
+              installKeyHandler();
+
+              redraw();
+       }
+
+       // ======================================================================
+       // Installation helpers
+       // ======================================================================
+
+       private void installDropHandlers() {
               setOnDragOver((DragEvent e) -> {
-                     if ( e.getDragboard().hasString() ) {
+                     if (e.getDragboard().hasString()) {
                             e.acceptTransferModes(TransferMode.COPY);
                      }
                      e.consume();
@@ -98,391 +140,456 @@ public class CanvasView extends Pane {
               setOnDragDropped((DragEvent e) -> {
                      Dragboard db = e.getDragboard();
                      boolean ok = false;
-                     if ( db.hasString() ) {
+                     if (db.hasString()) {
+                            Vec2 w = toWorld(e.getX(), e.getY());
                             String payload = db.getString();
-                            if ( payload.startsWith("bead:") ) {
-                                   String typeId = payload.substring("bead:".length());
-                                   BeadType t = typeById.get(typeId);
-                                   if ( t != null ) {
-                                          project.beads.add(new BeadInstance("b" + System.nanoTime() ,
-                                                  typeId , e.getX() , e.getY()));
-                                          ok = true;
-                                   }
-                            } else if ( payload.startsWith("cell:") ) {
-                                   String cellId = payload.substring("cell:".length());
-                                   BaseCell cell = findCell(cellId);
-                                   if ( cell != null ) {
-                                          CellInstance ci = CellTiler.instantiate(cell , e.getX() , e.getY());
-                                          project.cellInstances.add(ci);
-                                          flattenInstanceIntoProject(ci);
-                                          ok = true;
-                                   }
+                            if (payload.startsWith("bead:")) {
+                                   ok = dropBead(payload.substring(5), w);
+                            } else if (payload.startsWith("cell:")) {
+                                   ok = dropCell(payload.substring(5), w);
                             }
-                            if ( ok ) {
-                                   redraw();
-                                   fireChanged();
-                            }
+                     }
+                     if (ok) {
+                            redraw();
+                            fireChanged();
                      }
                      e.setDropCompleted(ok);
                      e.consume();
               });
+       }
 
+       private void installMouseHandlers() {
               setOnMousePressed(this::onPressed);
               setOnMouseDragged(this::onDragged);
               setOnMouseReleased(this::onReleased);
-
-              redraw();
        }
 
-
-       public void placeTiledCell(BaseCell cell , TilingRule rule , double originX , double originY) {
-              List<CellInstance> list = CellTiler.tile(cell , rule , originX , originY);
-              project.cellInstances.addAll(list);
-              for ( CellInstance ci : list ) {
-                     flattenInstanceIntoProject(ci);
-              }
-              redraw();
-              fireChanged();
+       private void installScrollHandler() {
+              setOnScroll((ScrollEvent e) -> {
+                     double factor = e.getDeltaY() > 0 ? 1.1 : 1.0 / 1.1;
+                     zoomAt(e.getX(), e.getY(), zoom * factor);
+                     e.consume();
+              });
        }
 
-
-       private BaseCell findCell(String id) {
-              for ( BaseCell c : project.cells ) {
-                     if ( c.id.equals(id) ) {
-                            return c;
+       private void installKeyHandler() {
+              setOnKeyPressed(e -> {
+                     if (e.getCode() == KeyCode.DELETE || e.getCode() == KeyCode.BACK_SPACE) {
+                            deleteSelectedBeads();
+                            e.consume();
                      }
-              }
-              return null;
+              });
        }
 
+       // ======================================================================
+       // Public API
+       // ======================================================================
 
-       /**
-        An instance stores its own bead copies, but we render from the project's
-        flat bead list so hit-testing, threading, and selection all keep working.
-        This copies the instance's beads + thread into the project.
-        */
-       private void flattenInstanceIntoProject(CellInstance ci) {
-              project.beads.addAll(ci.beads);
-              if ( ci.internalThread != null ) {
-                     project.threads.add(ci.internalThread);
-              }
-       }
-
-
-       private void indexTypes() {
-              typeById.clear();
-              for ( BeadType t : project.beadTypes ) {
-                     typeById.put(t.id , t);
-              }
-              threadTypeById.clear();
-              for ( ThreadType t : project.threadTypes ) {
-                     threadTypeById.put(t.id , t);
-              }
-       }
-
-
-       // ---- public API used by sidebar ----
        public void setTool(Tool t) {
               this.tool = t;
               redraw();
        }
 
-
        public Tool getTool() {
               return tool;
        }
-
 
        public void setOnChanged(Runnable r) {
               this.onChanged = r;
        }
 
-
        public void setThreadType(String id) {
               this.currentThreadTypeId = id;
        }
 
-
-       private void fireChanged() {
-              if ( onChanged != null ) {
-                     onChanged.run();
-              }
+       public double getZoom() {
+              return zoom;
        }
 
+       public boolean isTrackMode() {
+              return trackOn;
+       }
+
+       public void setZoom(double z) {
+              zoom = clamp(z, MIN_ZOOM, MAX_ZOOM);
+              redraw();
+       }
 
        public void startNewThread() {
-              finishThread(); // commit any in-progress thread (kept in project)
+              finishThread();
               this.tool = Tool.THREAD;
-              this.activeThread = new ThreadPath("t" + System.nanoTime() , currentThreadTypeId);
-              this.project.threads.add(activeThread); // saved immediately
+              this.activeThread = new ThreadPath("t" + System.nanoTime(), currentThreadTypeId);
+              project.threads.add(activeThread);
               fireChanged();
               redraw();
        }
 
-
        public void finishThread() {
-              if ( activeThread != null && activeThread.passes.isEmpty() ) {
-                     project.threads.remove(activeThread); // drop empty threads
+              if (activeThread != null && activeThread.passes.isEmpty()) {
+                     project.threads.remove(activeThread);
               }
               activeThread = null;
               fireChanged();
               redraw();
        }
 
-
-       /** Resume editing an existing thread (e.g. from a list in the sidebar). */
        public void resumeThread(ThreadPath tp) {
               this.tool = Tool.THREAD;
               this.activeThread = tp;
               redraw();
        }
 
-
        public void setTrackMode(boolean on) {
               this.trackOn = on;
-              if ( on ) {
+              if (on) {
                      this.trackThread = project.threads.isEmpty() ? null : project.threads.get(0);
                      this.trackPass = 0;
               }
               redraw();
        }
 
-
-       public boolean isTrackMode() {
-              return trackOn;
-       }
-
-
-       // ---- hit testing ----
-       private BeadInstance beadAt(double x , double y) {
-              // cell-instance beads first (they're above loose beads)
-              for ( int ci = project.cellInstances.size() - 1 ; ci >= 0 ; ci-- ) {
-                     java.util.List<BeadInstance> list = project.cellInstances.get(ci).beads;
-                     for ( int i = list.size() - 1 ; i >= 0 ; i-- ) {
-                            BeadInstance b = list.get(i);
-                            BeadType t = typeById.get(b.typeId);
-                            if ( t == null ) {
-                                   continue;
-                            }
-                            double dx = x - b.x, dy = y - b.y;
-                            if ( dx * dx + dy * dy <= t.size * t.size ) {
-                                   return b;
-                            }
-                     }
+       public List<BeadInstance> getSelectedBeads() {
+              if (!multiSelected.isEmpty()) {
+                     return new ArrayList<>(multiSelected);
               }
-              for ( int i = project.beads.size() - 1 ; i >= 0 ; i-- ) {
-                     BeadInstance b = project.beads.get(i);
-                     BeadType t = typeById.get(b.typeId);
-                     if ( t == null ) {
-                            continue;
-                     }
-                     double dx = x - b.x, dy = y - b.y;
-                     if ( dx * dx + dy * dy <= t.size * t.size ) {
-                            return b;
-                     }
-              }
-              return null;
-       }
-
-
-       // ---- mouse ----
-       private void onPressed(MouseEvent e) {
-              if ( trackOn ) {
-                     if ( e.getButton() == MouseButton.PRIMARY ) {
-                            trackClick(e.getX() , e.getY());
-                     }
-                     return;
-              }
-              if ( e.getButton() == MouseButton.SECONDARY ) {
-                     if ( tool == Tool.THREAD && activeThread != null ) {
-                            finishThread();
-                     }
-                     return;
-              }
-              if ( e.getButton() != MouseButton.PRIMARY ) {
-                     return;
-              }
-
-              if ( tool == Tool.SELECT ) {
-                     if ( selectedBead != null ) {
-                            BeadType t = typeById.get(selectedBead.typeId);
-                            if ( t != null ) {
-                                   // Vec2 bh = beadRotateHandle(selectedBead , t);
-                                   // if ( near(e.getX() , e.getY() , bh , HANDLE_R + 4) ) {
-                                   //        dragMode = DragMode.ROTATE_BEAD;
-                                   //        dragStartAngle = Math.atan2(e.getY() - selectedBead.y ,
-                                   //                e.getX() - selectedBead.x);
-                                   //        dragStartBeadRotation = selectedBead.rotation;
-                                   //        return;
-                                   // }
-                                   Vec2 hh = holeRotateHandle(selectedBead , t);
-                                   if ( near(e.getX() , e.getY() , hh , HANDLE_R + 4) ) {
-                                          dragMode = DragMode.ROTATE_BEAD;
-                                          dragStartAngle = Math.atan2(e.getY() - selectedBead.y ,
-                                                  e.getX() - selectedBead.x);
-                                          dragStartBeadRotation = selectedBead.rotation;
-                                          return;
-                                   }
-                            }
-                     }
-                     BeadInstance hit = beadAt(e.getX() , e.getY());
-                     if ( hit != null ) {
-                            if ( e.isShiftDown() ) {
-                                   if ( multiSelected.contains(hit) ) {
-                                          multiSelected.remove(hit);
-                                   } else {
-                                          multiSelected.add(hit);
-                                   }
-                                   selectedBead = hit;
-                                   redraw();
-                                   return;
-                            }
-                            // normal single select — clear multi
-                            multiSelected.clear();
-                            selectedBead = hit;
-                            dragMode = DragMode.MOVE_BEAD;
-                            dragOffsetX = e.getX() - hit.x;
-                            dragOffsetY = e.getY() - hit.y;
-                            project.beads.remove(hit);
-                            project.beads.add(hit);
-                            redraw();
-                     } else if ( !e.isShiftDown() ) {
-                            selectedBead = null;
-                            multiSelected.clear();
-                            redraw();
-                     }
-                     return;
-              }
-
-              if ( tool == Tool.THREAD ) {
-                     if ( activeThread == null ) {
-                            startNewThread();
-                     }
-                     appendPass(e.getX() , e.getY() , e.isAltDown());
-                     redraw();
-                     return;
-              }
-
-              if ( tool == Tool.ERASE ) {
-                     eraseAt(e.getX() , e.getY());
-              }
-       }
-
-
-       public java.util.List<BeadInstance> getSelectedBeads() {
-              if ( !multiSelected.isEmpty() ) {
-                     return new java.util.ArrayList<BeadInstance>(multiSelected);
-              }
-              if ( selectedBead != null ) {
-                     java.util.List<BeadInstance> one = new java.util.ArrayList<BeadInstance>();
+              if (selectedBead != null) {
+                     List<BeadInstance> one = new ArrayList<>();
                      one.add(selectedBead);
                      return one;
               }
-              return new java.util.ArrayList<BeadInstance>();
+              return new ArrayList<>();
        }
-
 
        public void clearMultiSelect() {
               multiSelected.clear();
+              recomputeGroupCenter();
               redraw();
        }
 
-
        public void showToast(String msg) {
-              if ( toast == null ) {
-                     toast = new javafx.scene.control.Label();
+              if (toast == null) {
+                     toast = new Label();
                      toast.setStyle("-fx-background-color: rgba(0,0,0,0.75); -fx-text-fill: white; "
-                             + "-fx-padding: 6 10; -fx-background-radius: 6;");
+                                   + "-fx-padding: 6 10; -fx-background-radius: 6;");
                      getChildren().add(toast);
               }
               toast.setText(msg);
               toast.setVisible(true);
-              final long token = System.nanoTime();
-              final javafx.animation.PauseTransition pt
-                      = new javafx.animation.PauseTransition(javafx.util.Duration.seconds(2));
+              PauseTransition pt = new PauseTransition(Duration.seconds(2));
               pt.setOnFinished(ev -> toast.setVisible(false));
               pt.play();
        }
 
+       public void placeTiledCell(BaseCell cell, TilingRule rule, double originX, double originY) {
+              List<CellInstance> list = CellTiler.tile(cell, rule, originX, originY);
+              project.cellInstances.addAll(list);
+              for (CellInstance ci : list) {
+                     flattenInstanceIntoProject(ci);
+              }
+              redraw();
+              fireChanged();
+       }
 
-       private void bringToFront(BeadInstance hit) {
-              if ( project.beads.remove(hit) ) {
-                     project.beads.add(hit);
+       /** Zoom toward a screen point (keeps that world point under the cursor). */
+       public void zoomAt(double screenX, double screenY, double newZoom) {
+              newZoom = clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
+              Vec2 before = toWorld(screenX, screenY);
+              zoom = newZoom;
+              Vec2 after = toWorld(screenX, screenY);
+              panX += (after.x - before.x) * zoom;
+              panY += (after.y - before.y) * zoom;
+              redraw();
+       }
+
+       public void panBy(double dxScreen, double dyScreen) {
+              panX += dxScreen;
+              panY += dyScreen;
+              redraw();
+       }
+
+       /** World-space viewport: [minX, minY, maxX, maxY]. */
+       public double[] viewportWorld() {
+              Vec2 tl = toWorld(0, 0);
+              Vec2 br = toWorld(canvas.getWidth(), canvas.getHeight());
+              return new double[] { tl.x, tl.y, br.x, br.y };
+       }
+
+       /** Pan the main view so that world point is centered. */
+       public void centerOnWorld(double wx, double wy) {
+              panX = canvas.getWidth() / 2 - wx * zoom;
+              panY = canvas.getHeight() / 2 - wy * zoom;
+              redraw();
+       }
+
+       public void deleteSelectedBeads() {
+              List<BeadInstance> toDelete = new ArrayList<>();
+              if (!multiSelected.isEmpty()) {
+                     toDelete.addAll(multiSelected);
+              } else if (selectedBead != null) {
+                     toDelete.add(selectedBead);
+              }
+              if (toDelete.isEmpty()) {
                      return;
               }
-              for ( CellInstance ci : project.cellInstances ) {
-                     if ( ci.beads.remove(hit) ) {
-                            ci.beads.add(hit);
-                            return;
+
+              java.util.Set<String> deletedIds = new java.util.HashSet<>();
+              for (BeadInstance b : toDelete) {
+                     deletedIds.add(b.id);
+                     project.beads.remove(b);
+                     for (CellInstance ci : project.cellInstances) {
+                            ci.beads.remove(b);
                      }
               }
-       }
 
-
-       /**
-        A click during threading: append a bead pass if on a bead, else a free
-        waypoint.
-        */
-       private void appendPass(double x , double y , boolean altDown) {
-              ThreadPath.Pass prev = activeThread.passes.isEmpty()
-                      ? null
-                      : activeThread.passes.get(activeThread.passes.size() - 1);
-              Vec2 from = prev == null ? null : prev.exit;
-
-              BeadInstance b = beadAt(x , y);
-              if ( b != null ) {
-                     BeadType t = typeById.get(b.typeId);
-                     activeThread.passes.add(ThreadRouter.passThrough(b , t , from));
-              } else if ( altDown ) {
-                     Vec2 p = new Vec2(x , y);
-                     activeThread.passes.add(new ThreadPath.Pass(null , p , p));
+              for (int ti = project.threads.size() - 1; ti >= 0; ti--) {
+                     ThreadPath tp = project.threads.get(ti);
+                     for (int pi = tp.passes.size() - 1; pi >= 0; pi--) {
+                            ThreadPath.Pass p = tp.passes.get(pi);
+                            if (p.beadId != null && deletedIds.contains(p.beadId)) {
+                                   tp.passes.remove(pi);
+                            }
+                     }
+                     reorientPasses(tp);
+                     if (tp.passes.isEmpty()) {
+                            project.threads.remove(ti);
+                     }
               }
-              // else: ignore empty-space click
+
+              multiSelected.clear();
+              selectedBead = null;
+              recomputeGroupCenter();
+              redraw();
+              fireChanged();
        }
 
+       // ======================================================================
+       // Mouse handlers
+       // ======================================================================
+
+       private void onPressed(MouseEvent e) {
+              requestFocus();
+              Vec2 w = toWorld(e.getX(), e.getY());
+
+              if (tool == Tool.HAND) {
+                     dragMode = DragMode.PAN;
+                     dragOffsetX = e.getX();
+                     dragOffsetY = e.getY();
+                     return;
+              }
+              if (trackOn) {
+                     if (e.getButton() == MouseButton.PRIMARY) {
+                            trackClick(w.x, w.y);
+                     }
+                     return;
+              }
+              if (e.getButton() == MouseButton.SECONDARY) {
+                     if (tool == Tool.THREAD && activeThread != null) {
+                            finishThread();
+                     }
+                     return;
+              }
+              if (e.getButton() != MouseButton.PRIMARY) {
+                     return;
+              }
+
+              if (tool == Tool.SELECT) {
+                     handleSelectPress(e, w);
+              } else if (tool == Tool.THREAD) {
+                     if (activeThread == null) {
+                            startNewThread();
+                     }
+                     appendPass(w.x, w.y, e.isAltDown());
+                     redraw();
+                     fireChanged();
+              } else if (tool == Tool.ERASE) {
+                     eraseAt(w.x, w.y);
+              }
+       }
+
+       private void handleSelectPress(MouseEvent e, Vec2 w) {
+              // 1) group-rotate handle
+              if (multiSelected.size() >= 2 && isOnGroupHandle(e.getX(), e.getY())) {
+                     beginGroupRotate(e);
+                     return;
+              }
+
+              // 2) per-bead hole-rotate handle (only when one bead selected)
+              if (selectedBead != null && isOnBeadHandle(e.getX(), e.getY())) {
+                     dragMode = DragMode.ROTATE_BEAD;
+                     BeadInstance b = selectedBead;
+                     dragStartAngle = Math.atan2(w.y - b.y, w.x - b.x);
+                     dragStartBeadRotation = b.rotation;
+                     // dragStartHoleAngle = b.holeAngle;
+                     return;
+              }
+
+              // 3) bead hit
+              BeadInstance hit = beadAt(w.x, w.y);
+              if (hit == null) {
+                     if (!e.isControlDown()) {
+                            selectedBead = null;
+                            multiSelected.clear();
+                            recomputeGroupCenter();
+                            redraw();
+                     }
+                     return;
+              }
+
+              if (e.isControlDown()) {
+                     if (multiSelected.contains(hit)) {
+                            multiSelected.remove(hit);
+                     } else {
+                            multiSelected.add(hit);
+                     }
+                     selectedBead = hit;
+                     recomputeGroupCenter();
+                     redraw();
+                     return;
+              }
+
+              // clicked a bead inside the existing group -> group move
+              if (multiSelected.contains(hit)) {
+                     selectedBead = hit;
+                     dragMode = DragMode.MOVE_BEAD;
+                     dragGroupOffsets.clear();
+                     for (BeadInstance b : multiSelected) {
+                            dragGroupOffsets.put(b, new Vec2(w.x - b.x, w.y - b.y));
+                     }
+                     return;
+              }
+
+              // single move
+              multiSelected.clear();
+              selectedBead = hit;
+              recomputeGroupCenter();
+              dragMode = DragMode.MOVE_BEAD;
+              dragOffsetX = w.x - hit.x;
+              dragOffsetY = w.y - hit.y;
+              bringToFront(hit);
+              redraw();
+       }
+
+       private void beginGroupRotate(MouseEvent e) {
+              recomputeGroupCenter();
+              dragMode = DragMode.ROTATE_GROUP;
+              groupOrigPositions.clear();
+              // groupOrigHoleAngles.clear();
+              groupOrigRotations.clear();
+              for (BeadInstance b : multiSelected) {
+                     groupOrigPositions.put(b, new Vec2(b.x, b.y));
+                     // groupOrigHoleAngles.put(b , b.holeAngle);
+                     groupOrigRotations.put(b, b.rotation);
+              }
+              groupDragStartAngle = Math.atan2(
+                            e.getY() - sY(groupCenter.y),
+                            e.getX() - sX(groupCenter.x));
+       }
 
        private void onDragged(MouseEvent e) {
-              if ( trackOn ) {
+              Vec2 w = toWorld(e.getX(), e.getY());
+
+              if (tool == Tool.HAND && dragMode == DragMode.PAN) {
+                     panBy(e.getX() - dragOffsetX, e.getY() - dragOffsetY);
+                     dragOffsetX = e.getX();
+                     dragOffsetY = e.getY();
                      return;
               }
-              if ( tool == Tool.SELECT && dragMode != DragMode.NONE ) {
-                     if ( selectedBead == null ) {
-                            return;
-                     }
-                     switch ( dragMode ) {
+              if (trackOn) {
+                     return;
+              }
+
+              if (tool == Tool.SELECT) {
+                     switch (dragMode) {
                             case MOVE_BEAD:
-                                   selectedBead.x = e.getX() - dragOffsetX;
-                                   selectedBead.y = e.getY() - dragOffsetY;
+                                   if (!dragGroupOffsets.isEmpty()) {
+                                          for (Map.Entry<BeadInstance, Vec2> en : dragGroupOffsets.entrySet()) {
+                                                 BeadInstance b = en.getKey();
+                                                 b.x = w.x - en.getValue().x;
+                                                 b.y = w.y - en.getValue().y;
+                                          }
+                                   } else if (selectedBead != null) {
+                                          selectedBead.x = w.x - dragOffsetX;
+                                          selectedBead.y = w.y - dragOffsetY;
+                                   }
                                    redraw();
                                    break;
+
                             case ROTATE_BEAD: {
-                                   double a = Math.atan2(e.getY() - selectedBead.y , e.getX() - selectedBead.x);
+                                   if (selectedBead == null) {
+                                          break;
+                                   }
+                                   double a = Math.atan2(w.y - selectedBead.y, w.x - selectedBead.x);
                                    double delta = a - dragStartAngle;
                                    selectedBead.rotation = dragStartBeadRotation + delta;
-//                                   selectedBead.holeAngle = dragStartHoleAngle + delta; // hole rotates WITH the bead
+                                   // selectedBead.holeAngle = dragStartHoleAngle + delta;
                                    redraw();
                                    break;
                             }
-//                            case ROTATE_HOLE: {
-//                            double a = Math.atan2(e.getY() - selectedBead.y, e.getX() - selectedBead.x);
-//                            selectedBead.holeAngle = dragStartHoleAngle + (a - dragStartAngle);
-//                            redraw();
-//                            break;
-//                            }
+
+                            case ROTATE_GROUP: {
+                                   if (groupCenter == null) {
+                                          break;
+                                   }
+                                   double cx = sX(groupCenter.x), cy = sY(groupCenter.y);
+                                   double a = Math.atan2(e.getY() - cy, e.getX() - cx);
+                                   double delta = a - groupDragStartAngle;
+                                   double cos = Math.cos(delta), sin = Math.sin(delta);
+                                   for (BeadInstance b : multiSelected) {
+                                          Vec2 o = groupOrigPositions.get(b);
+                                          if (o == null) {
+                                                 continue;
+                                          }
+                                          double dx = o.x - groupCenter.x, dy = o.y - groupCenter.y;
+                                          b.x = groupCenter.x + dx * cos - dy * sin;
+                                          b.y = groupCenter.y + dx * sin + dy * cos;
+                                          b.rotation = groupOrigRotations.get(b) + delta;
+                                          // b.holeAngle = groupOrigHoleAngles.get(b) + delta;
+                                   }
+                                   redraw();
+                                   break;
+                            }
+                            default:
+                                   break;
                      }
-              } else if ( tool == Tool.ERASE ) {
-                     eraseAt(e.getX() , e.getY());
+              } else if (tool == Tool.ERASE) {
+                     eraseAt(w.x, w.y);
               }
        }
 
-
        private void onReleased(MouseEvent e) {
-              if ( trackOn ) {
+              if (tool == Tool.HAND) {
+                     dragMode = DragMode.NONE;
                      return;
               }
-              if ( tool == Tool.SELECT ) {
-                     if ( dragMode == DragMode.MOVE_BEAD || dragMode == DragMode.ROTATE_BEAD ) {
-                            rebuildBeadPasses(selectedBead);
+              if (trackOn) {
+                     return;
+              }
+
+              if (tool == Tool.SELECT && dragMode != DragMode.NONE) {
+                     switch (dragMode) {
+                            case MOVE_BEAD:
+                                   if (!dragGroupOffsets.isEmpty()) {
+                                          for (BeadInstance b : dragGroupOffsets.keySet()) {
+                                                 rebuildBeadPasses(b);
+                                          }
+                                          dragGroupOffsets.clear();
+                                   } else {
+                                          rebuildBeadPasses(selectedBead);
+                                   }
+                                   break;
+                            case ROTATE_BEAD:
+                                   rebuildBeadPasses(selectedBead);
+                                   break;
+                            case ROTATE_GROUP:
+                                   for (BeadInstance b : multiSelected) {
+                                          rebuildBeadPasses(b);
+                                   }
+                                   groupOrigPositions.clear();
+                                   // groupOrigHoleAngles.clear();
+                                   groupOrigRotations.clear();
+                                   break;
+                            default:
+                                   break;
                      }
                      dragMode = DragMode.NONE;
                      redraw();
@@ -490,59 +597,265 @@ public class CanvasView extends Pane {
               }
        }
 
+       // ======================================================================
+       // Geometry helpers — the single source of truth for handles
+       // ======================================================================
 
-       /**
-        When a bead moves or its hole rotates, update any pass that points to it:
-        recompute entry/exit sides (keeping direction relative to neighbours).
-        Recomputes from the *previous pass exit* so the entry side stays consistent.
-        */
+       /** Screen-space centre of the per-bead rotate handle. */
+       private Vec2 beadHandleScreen(BeadInstance b, BeadType t) {
+              double sx = sX(b.x), sy = sY(b.y);
+              double r = t.size * zoom;
+              double a = b.rotation; // hole rotates with bead, both aligned
+              double len = r + HANDLE_DIST;
+              return new Vec2(sx + Math.cos(a) * len, sy + Math.sin(a) * len);
+       }
+
+       /** Screen-space centre of the group rotate handle. */
+       private Vec2 groupHandleScreen() {
+              if (groupCenter == null) {
+                     return null;
+              }
+              double minY = Double.MAX_VALUE;
+              for (BeadInstance b : multiSelected) {
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null) {
+                            continue;
+                     }
+                     minY = Math.min(minY, b.y - t.size);
+              }
+              if (minY == Double.MAX_VALUE) {
+                     return null;
+              }
+              double gsx = sX(groupCenter.x);
+              double gsy1 = sY(minY) - GROUP_GAP;
+              return new Vec2(gsx, gsy1 - GROUP_HANDLE);
+       }
+
+       private boolean isOnBeadHandle(double sx, double sy) {
+              BeadType t = typeById.get(selectedBead.typeId);
+              if (t == null) {
+                     return false;
+              }
+              Vec2 h = beadHandleScreen(selectedBead, t);
+              return Math.hypot(sx - h.x, sy - h.y) <= HANDLE_R + 4;
+       }
+
+       private boolean isOnGroupHandle(double sx, double sy) {
+              Vec2 h = groupHandleScreen();
+              return h != null && Math.hypot(sx - h.x, sy - h.y) <= HANDLE_R + 4;
+       }
+
+       private void recomputeGroupCenter() {
+              if (multiSelected.size() < 2) {
+                     groupCenter = null;
+                     return;
+              }
+              double cx = 0, cy = 0;
+              for (BeadInstance b : multiSelected) {
+                     cx += b.x;
+                     cy += b.y;
+              }
+              groupCenter = new Vec2(cx / multiSelected.size(), cy / multiSelected.size());
+       }
+
+       private Vec2 toWorld(double sx, double sy) {
+              return new Vec2((sx - panX) / zoom, (sy - panY) / zoom);
+       }
+
+       private double sX(double wx) {
+              return wx * zoom + panX;
+       }
+
+       private double sY(double wy) {
+              return wy * zoom + panY;
+       }
+
+       private static double clamp(double v, double lo, double hi) {
+              return v < lo ? lo : (v > hi ? hi : v);
+       }
+
+       // ======================================================================
+       // Dropping
+       // ======================================================================
+
+       private boolean dropBead(String typeId, Vec2 w) {
+              BeadType t = typeById.get(typeId);
+              if (t == null) {
+                     return false;
+              }
+              project.beads.add(new BeadInstance("b" + System.nanoTime(), typeId, w.x, w.y));
+              return true;
+       }
+
+       private boolean dropCell(String cellId, Vec2 w) {
+              BaseCell cell = findCell(cellId);
+              if (cell == null) {
+                     return false;
+              }
+              CellInstance ci = CellTiler.instantiate(cell, w.x, w.y);
+              project.cellInstances.add(ci);
+              flattenInstanceIntoProject(ci);
+              return true;
+       }
+
+       private BaseCell findCell(String id) {
+              for (BaseCell c : project.cells) {
+                     if (c.id.equals(id)) {
+                            return c;
+                     }
+              }
+              return null;
+       }
+
+       private void flattenInstanceIntoProject(CellInstance ci) {
+              project.beads.addAll(ci.beads);
+              if (ci.internalThread != null) {
+                     project.threads.add(ci.internalThread);
+              }
+       }
+
+       private void indexTypes() {
+              typeById.clear();
+              for (BeadType t : project.beadTypes) {
+                     typeById.put(t.id, t);
+              }
+              threadTypeById.clear();
+              for (ThreadType t : project.threadTypes) {
+                     threadTypeById.put(t.id, t);
+              }
+       }
+
+       // ======================================================================
+       // Hit-testing / threading
+       // ======================================================================
+
+       private BeadInstance beadAt(double wx, double wy) {
+              for (int i = project.beads.size() - 1; i >= 0; i--) {
+                     BeadInstance b = project.beads.get(i);
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null) {
+                            continue;
+                     }
+                     double dx = wx - b.x, dy = wy - b.y;
+                     if (dx * dx + dy * dy <= t.size * t.size) {
+                            return b;
+                     }
+              }
+              return null;
+       }
+
+       private void bringToFront(BeadInstance hit) {
+              if (project.beads.remove(hit)) {
+                     project.beads.add(hit);
+                     return;
+              }
+              for (CellInstance ci : project.cellInstances) {
+                     if (ci.beads.remove(hit)) {
+                            ci.beads.add(hit);
+                            return;
+                     }
+              }
+       }
+
+       private void appendPass(double x, double y, boolean altDown) {
+              ThreadPath.Pass prev = activeThread.passes.isEmpty()
+                            ? null
+                            : activeThread.passes.get(activeThread.passes.size() - 1);
+              Vec2 from = prev == null ? null : prev.exit;
+
+              BeadInstance b = beadAt(x, y);
+              if (b != null) {
+                     BeadType t = typeById.get(b.typeId);
+                     activeThread.passes.add(ThreadRouter.passThrough(b, t, from));
+              } else if (altDown) {
+                     Vec2 p = new Vec2(x, y);
+                     activeThread.passes.add(new ThreadPath.Pass(null, p, p));
+              }
+       }
+
        private void rebuildBeadPasses(BeadInstance bead) {
-              if ( bead == null ) {
+              if (bead == null) {
                      return;
               }
               BeadType t = typeById.get(bead.typeId);
-              if ( t == null ) {
+              if (t == null) {
                      return;
               }
-              for ( ThreadPath tp : project.threads ) {
-                     for ( int i = 0 ; i < tp.passes.size() ; i++ ) {
+              for (ThreadPath tp : project.threads) {
+                     for (int i = 0; i < tp.passes.size(); i++) {
                             ThreadPath.Pass p = tp.passes.get(i);
-                            if ( p.beadId == null || !p.beadId.equals(bead.id) ) {
+                            if (p.beadId == null || !p.beadId.equals(bead.id)) {
                                    continue;
                             }
-
-                            // find nearest previous BEAD pass (skip free waypoints)
-                            Vec2 ref = null;
-                            for ( int j = i - 1 ; j >= 0 ; j-- ) {
-                                   ThreadPath.Pass q = tp.passes.get(j);
-                                   if ( q.isBead() ) {
-                                          ref = q.exit;
-                                          break;
-                                   }
+                            Vec2 ref = previousBeadExit(tp, i);
+                            if (ref == null) {
+                                   ref = nextBeadEntry(tp, i);
                             }
-                            // fallback: nearest next bead's entry
-                            if ( ref == null ) {
-                                   for ( int j = i + 1 ; j < tp.passes.size() ; j++ ) {
-                                          ThreadPath.Pass q = tp.passes.get(j);
-                                          if ( q.isBead() ) {
-                                                 ref = q.point;
-                                                 break;
-                                          }
-                                   }
-                            }
-                            ThreadPath.Pass fresh = ThreadRouter.passThrough(bead , t , ref);
+                            ThreadPath.Pass fresh = ThreadRouter.passThrough(bead, t, ref);
                             p.point = fresh.point;
                             p.exit = fresh.exit;
                      }
               }
        }
 
+       private void reorientPasses(ThreadPath tp) {
+              for (int i = 0; i < tp.passes.size(); i++) {
+                     ThreadPath.Pass p = tp.passes.get(i);
+                     if (!p.isBead()) {
+                            continue;
+                     }
+                     BeadInstance b = findBead(p.beadId);
+                     if (b == null) {
+                            continue;
+                     }
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null) {
+                            continue;
+                     }
+                     Vec2 ref = previousBeadExit(tp, i);
+                     if (ref == null) {
+                            ref = nextBeadEntry(tp, i);
+                     }
+                     ThreadPath.Pass fresh = ThreadRouter.passThrough(b, t, ref);
+                     p.point = fresh.point;
+                     p.exit = fresh.exit;
+              }
+       }
 
-       private void eraseAt(double x , double y) {
-              double tol = 10;
-              for ( int i = project.threads.size() - 1 ; i >= 0 ; i-- ) {
+       private Vec2 previousBeadExit(ThreadPath tp, int index) {
+              for (int j = index - 1; j >= 0; j--) {
+                     ThreadPath.Pass q = tp.passes.get(j);
+                     if (q.isBead()) {
+                            return q.exit;
+                     }
+              }
+              return null;
+       }
+
+       private Vec2 nextBeadEntry(ThreadPath tp, int index) {
+              for (int j = index + 1; j < tp.passes.size(); j++) {
+                     ThreadPath.Pass q = tp.passes.get(j);
+                     if (q.isBead()) {
+                            return q.point;
+                     }
+              }
+              return null;
+       }
+
+       private BeadInstance findBead(String id) {
+              for (BeadInstance b : project.beads) {
+                     if (b.id.equals(id)) {
+                            return b;
+                     }
+              }
+              return null;
+       }
+
+       private void eraseAt(double wx, double wy) {
+              double tol = 10 / zoom;
+              for (int i = project.threads.size() - 1; i >= 0; i--) {
                      ThreadPath tp = project.threads.get(i);
-                     if ( distToThread(tp , x , y) <= tol ) {
+                     if (distToThread(tp, wx, wy) <= tol) {
                             project.threads.remove(i);
                             redraw();
                             fireChanged();
@@ -551,270 +864,307 @@ public class CanvasView extends Pane {
               }
        }
 
-
-       private static double distToThread(ThreadPath tp , double x , double y) {
+       private static double distToThread(ThreadPath tp, double x, double y) {
               double best = Double.MAX_VALUE;
               Vec2 cursor = null;
-              for ( ThreadPath.Pass p : tp.passes ) {
-                     if ( cursor != null ) {
-                            best = Math.min(best , distToSeg(x , y , cursor.x , cursor.y , p.point.x , p.point.y));
+              for (ThreadPath.Pass p : tp.passes) {
+                     if (cursor != null) {
+                            best = Math.min(best, distToSeg(x, y, cursor.x, cursor.y, p.point.x, p.point.y));
                      }
-                     // in-hole segment
-                     best = Math.min(best , distToSeg(x , y , p.point.x , p.point.y , p.exit.x , p.exit.y));
+                     best = Math.min(best, distToSeg(x, y, p.point.x, p.point.y, p.exit.x, p.exit.y));
                      cursor = p.exit;
               }
               return best;
        }
 
-
-       private static double distToSeg(double px , double py , double ax , double ay ,
-               double bx , double by) {
-              double vx = bx - ax, vy = by - ay;
-              double wx = px - ax, wy = py - ay;
+       private static double distToSeg(double px, double py, double ax, double ay, double bx, double by) {
+              double vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
               double L2 = vx * vx + vy * vy;
-              if ( L2 == 0 ) {
-                     return Math.hypot(px - ax , py - ay);
+              if (L2 == 0) {
+                     return Math.hypot(px - ax, py - ay);
               }
-              double t = Math.max(0 , Math.min(1 , (wx * vx + wy * vy) / L2));
-              return Math.hypot(px - (ax + t * vx) , py - (ay + t * vy));
+              double t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / L2));
+              return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
        }
 
-
-       private static boolean near(double x , double y , Vec2 p , double r) {
-              return Math.hypot(x - p.x , y - p.y) <= r;
-       }
-
-
-       private Vec2 beadRotateHandle(BeadInstance b , BeadType t) {
-              double a = b.rotation - Math.PI / 2;
-              return new Vec2(b.x + Math.cos(a) * (t.size + HANDLE_DIST) ,
-                      b.y + Math.sin(a) * (t.size + HANDLE_DIST));
-       }
-
-
-       private Vec2 holeRotateHandle(BeadInstance b , BeadType t) {
-              double a = b.rotation;
-              return new Vec2(b.x + Math.cos(a) * (t.size + HANDLE_DIST) ,
-                      b.y + Math.sin(a) * (t.size + HANDLE_DIST));
-       }
-
-
-       // ---- TRACK mode click: select a pass ----
-       private void trackClick(double x , double y) {
-              if ( trackThread == null ) {
+       private void trackClick(double wx, double wy) {
+              if (trackThread == null) {
                      return;
               }
-              // click on a pass badge?
-              for ( int i = 0 ; i < trackThread.passes.size() ; i++ ) {
+              for (int i = 0; i < trackThread.passes.size(); i++) {
                      ThreadPath.Pass p = trackThread.passes.get(i);
-                     if ( Math.hypot(x - p.point.x , y - p.point.y) <= 14 ) {
+                     if (Math.hypot(wx - p.point.x, wy - p.point.y) <= 14 / zoom) {
                             trackPass = i;
                             redraw();
                             return;
                      }
               }
-              // click on a bead -> jump to nearest pass of that bead
-              BeadInstance b = beadAt(x , y);
-              if ( b != null ) {
-                     int bestI = -1;
-                     double bestD = Double.MAX_VALUE;
-                     for ( int i = 0 ; i < trackThread.passes.size() ; i++ ) {
-                            ThreadPath.Pass p = trackThread.passes.get(i);
-                            if ( b.id.equals(p.beadId) ) {
-                                   double d = Math.hypot(x - b.x , y - b.y);
-                                   if ( d < bestD ) {
-                                          bestD = d;
-                                          bestI = i;
-                                   }
+              BeadInstance b = beadAt(wx, wy);
+              if (b == null) {
+                     return;
+              }
+              int bestI = -1;
+              double bestD = Double.MAX_VALUE;
+              for (int i = 0; i < trackThread.passes.size(); i++) {
+                     ThreadPath.Pass p = trackThread.passes.get(i);
+                     if (b.id.equals(p.beadId)) {
+                            double d = Math.hypot(wx - b.x, wy - b.y);
+                            if (d < bestD) {
+                                   bestD = d;
+                                   bestI = i;
                             }
                      }
-                     if ( bestI >= 0 ) {
-                            trackPass = bestI;
-                            redraw();
-                     }
+              }
+              if (bestI >= 0) {
+                     trackPass = bestI;
+                     redraw();
               }
        }
 
+       private void fireChanged() {
+              if (onChanged != null) {
+                     onChanged.run();
+              }
+       }
 
-       // ---- rendering ----
+       // ======================================================================
+       // Rendering (screen-space only; no g.scale for the camera)
+       // ======================================================================
+
        public void redraw() {
               GraphicsContext g = canvas.getGraphicsContext2D();
+              double W = canvas.getWidth(), H = canvas.getHeight();
+
               g.setFill(Color.web("#1e1e22"));
-              g.fillRect(0 , 0 , canvas.getWidth() , canvas.getHeight());
+              g.fillRect(0, 0, W, H);
 
               g.setStroke(Color.web("#2a2a30"));
               g.setLineWidth(1);
-              for ( double x = 0 ; x < canvas.getWidth() ; x += 40 ) {
-                     g.strokeLine(x , 0 , x , canvas.getHeight());
+              for (double x = 0; x < W; x += 40) {
+                     g.strokeLine(x, 0, x, H);
               }
-              for ( double y = 0 ; y < canvas.getHeight() ; y += 40 ) {
-                     g.strokeLine(0 , y , canvas.getWidth() , y);
+              for (double y = 0; y < H; y += 40) {
+                     g.strokeLine(0, y, W, y);
               }
 
-              if ( trackOn ) {
+              if (trackOn) {
                      drawTrackMode(g);
-                     return;
-              }
-
-              if ( project.bulbOn ) {
-                     // bead silhouettes (so you can see where beads are)
-                     for ( BeadInstance b : project.beads ) {
-                            BeadType t = typeById.get(b.typeId);
-                            if ( t == null ) {
-                                   continue;
-                            }
-                            g.setFill(Color.rgb(255 , 255 , 255 , 0.06));
-                            g.fillOval(b.x - t.size , b.y - t.size , 2 * t.size , 2 * t.size);
-                            g.setStroke(Color.rgb(255 , 255 , 255 , 0.22));
-                            g.setLineWidth(1);
-                            g.strokeOval(b.x - t.size , b.y - t.size , 2 * t.size , 2 * t.size);
-                     }
-                     for ( CellInstance ci : project.cellInstances ) {
-                            // draw instance's internal threads first (under its beads)
-                            for ( ThreadPath tp : project.threads ) {
-                                   drawThread(g , tp , false);
-                            }
-                            for ( BeadInstance b : ci.beads ) {
-                                   BeadType t = typeById.get(b.typeId);
-                                   if ( t == null ) {
-                                          continue;
-                                   }
-                                   BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
-                            }
-                     }
-
-                     // thread: ONLY the in-hole segments, thick + bright
-                     project.threads.forEach((tp) -> {
-                            ThreadType tt = threadTypeById.get(tp.typeId);
-                            Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
-                            double w = tt != null ? tt.thickness : 2;
-                            g.setStroke(col);
-                            g.setLineWidth(w + 3);
-                            g.setLineCap(StrokeLineCap.ROUND);
-                            tp.passes.stream().filter((p) -> !(!p.isBead())).map((p) -> {
-                                   g.strokeLine(p.point.x , p.point.y , p.exit.x , p.exit.y);
-                                   return p;
-                            }).map((p) -> {
-                                   // endpoint dots so the segment is visible even for tiny holes
-                                   g.setFill(col);
-                                   g.fillOval(p.point.x - 3 , p.point.y - 3 , 6 , 6);
-                                   return p;
-                            }).forEachOrdered((p) -> {
-                                   g.fillOval(p.exit.x - 3 , p.exit.y - 3 , 6 , 6);
-                            });
-                     });
-                     return;
-              }
-
-              // normal: threads first, then beads
-              for ( ThreadPath tp : project.threads ) {
-                     drawThread(g , tp , false);
-              }
-
-              for ( BeadInstance b : project.beads ) {
-                     BeadType t = typeById.get(b.typeId);
-                     if ( t == null ) {
-                            continue;
-                     }
-                     BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
-              }
-              for ( CellInstance ci : project.cellInstances ) {
-                     // draw instance's internal threads first (under its beads)
-                     for ( ThreadPath tp : project.threads ) {
-                            drawThread(g , tp , false);
-                     }
-                     for ( BeadInstance b : ci.beads ) {
-                            BeadType t = typeById.get(b.typeId);
-                            if ( t == null ) {
-                                   continue;
-                            }
-                            BeadRenderer.draw(g , t , b.x , b.y , b.rotation , true);
-                     }
-              }
-              // selection + handles (Select tool)
-              if ( selectedBead != null && tool == Tool.SELECT ) {
-                     drawHandles(g , selectedBead);
-              }
-              for ( BeadInstance b : multiSelected ) {
-                     BeadType t = typeById.get(b.typeId);
-                     if ( t == null ) {
-                            continue;
-                     }
-                     g.setStroke(Color.web("#2ecc71"));
-                     g.setLineWidth(2);
-                     g.strokeOval(b.x - t.size - 4 , b.y - t.size - 4 , 2 * t.size + 8 , 2 * t.size + 8);
+              } else if (project.bulbOn) {
+                     drawBulbMode(g);
+              } else {
+                     drawNormalMode(g);
               }
        }
 
+       private void drawNormalMode(GraphicsContext g) {
+              for (ThreadPath tp : project.threads) {
+                     drawThread(g, tp, false);
+              }
+              for (BeadInstance b : project.beads) {
+                     BeadType t = typeById.get(b.typeId);
+                     if (t != null) {
+                            drawBeadAt(g, t, b);
+                     }
+              }
+              for (BeadInstance b : multiSelected) {
+                     drawRing(g, b, Color.web("#2ecc71"));
+              }
 
-       private void drawThread(GraphicsContext g , ThreadPath tp , boolean highlight) {
+              if (multiSelected.size() >= 2) {
+                     drawGroupBounding(g);
+              }
+              if (selectedBead != null && tool == Tool.SELECT) {
+                     drawHandles(g, selectedBead);
+              }
+       }
+
+       private void drawGroupBounding(GraphicsContext g) {
+              recomputeGroupCenter();
+              double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+              for (BeadInstance b : multiSelected) {
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null) {
+                            continue;
+                     }
+                     minX = Math.min(minX, b.x - t.size);
+                     minY = Math.min(minY, b.y - t.size);
+                     maxX = Math.max(maxX, b.x + t.size);
+                     maxY = Math.max(maxY, b.y + t.size);
+              }
+              double sx1 = sX(minX), sy1 = sY(minY), sx2 = sX(maxX), sy2 = sY(maxY);
+              g.setStroke(Color.web("#2ecc71"));
+              g.setLineWidth(1.5);
+              g.setLineDashes(6, 6);
+              g.strokeRect(sx1 - GROUP_GAP, sy1 - GROUP_GAP,
+                            (sx2 - sx1) + 2 * GROUP_GAP, (sy2 - sy1) + 2 * GROUP_GAP);
+              g.setLineDashes(null);
+
+              Vec2 h = groupHandleScreen();
+              if (h == null) {
+                     return;
+              }
+              g.setStroke(Color.web("#2ecc71"));
+              g.strokeLine(h.x, h.y, h.x, sy1 - GROUP_GAP);
+              g.setFill(Color.web("#2ecc71"));
+              g.fillOval(h.x - HANDLE_R, h.y - HANDLE_R, 2 * HANDLE_R, 2 * HANDLE_R);
+       }
+
+       private void drawBeadAt(GraphicsContext g, BeadType t, BeadInstance b) {
+              double sx = sX(b.x), sy = sY(b.y);
+              double r = t.size * zoom;
+
+              g.save();
+              g.translate(sx, sy);
+              g.rotate(Math.toDegrees(b.rotation));
+
+              Color base = Color.web(t.color).deriveColor(0, 1, 0.5 + t.brightness * 0.7, 1);
+              double spec = "metallic".equals(t.finish) ? 1.0 : ("glossy".equals(t.finish) ? 0.85 : 0.55);
+              RadialGradient grad = new RadialGradient(
+                            0, 0, 0.35, 0.35, 0.75, true, CycleMethod.NO_CYCLE,
+                            new Stop(0.0, base.interpolate(Color.WHITE, spec)),
+                            new Stop(0.7, base),
+                            new Stop(1.0, base.deriveColor(0, 1, 0.55, 1)));
+              g.setFill(grad);
+              g.setStroke(base.deriveColor(0, 1, 0.45, 1));
+              g.setLineWidth(1.2);
+
+              switch (t.shape) {
+                     case "cube":
+                            g.fillRoundRect(-r, -r, 2 * r, 2 * r, r * 0.25, r * 0.25);
+                            g.strokeRoundRect(-r, -r, 2 * r, 2 * r, r * 0.25, r * 0.25);
+                            break;
+                     case "tube":
+                            g.fillRoundRect(-r, -r * 0.6, 2 * r, 1.2 * r, r * 0.5, r * 0.5);
+                            g.strokeRoundRect(-r, -r * 0.6, 2 * r, 1.2 * r, r * 0.5, r * 0.5);
+                            break;
+                     case "oval":
+                            g.fillOval(-r, -r * 0.7, 2 * r, 1.4 * r);
+                            g.strokeOval(-r, -r * 0.7, 2 * r, 1.4 * r);
+                            break;
+                     default:
+                            g.fillOval(-r, -r, 2 * r, 2 * r);
+                            g.strokeOval(-r, -r, 2 * r, 2 * r);
+              }
+
+              // hole slot — relative to bead body
+              g.save();
+              // g.rotate(Math.toDegrees(b.holeAngle - b.rotation));
+              g.setStroke(Color.rgb(0, 0, 0, 0.55));
+              g.setLineWidth(Math.max(2, r * 0.18));
+              g.strokeLine(-r * 0.55, 0, r * 0.55, 0);
+              g.restore();
+
+              g.restore();
+       }
+
+       private void drawThread(GraphicsContext g, ThreadPath tp, boolean highlight) {
               ThreadType tt = threadTypeById.get(tp.typeId);
               Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
               double w = tt != null ? tt.thickness : 2;
+
               g.setStroke(col);
               g.setLineWidth(highlight ? w + 1 : w);
               g.setLineCap(StrokeLineCap.ROUND);
               g.setLineJoin(StrokeLineJoin.ROUND);
 
               Vec2 cursor = null;
-              for ( ThreadPath.Pass p : tp.passes ) {
-                     if ( cursor != null ) {
-                            g.strokeLine(cursor.x , cursor.y , p.point.x , p.point.y); // external
+              for (ThreadPath.Pass p : tp.passes) {
+                     double px = sX(p.point.x), py = sY(p.point.y);
+                     double ex = sX(p.exit.x), ey = sY(p.exit.y);
+                     if (cursor != null) {
+                            g.strokeLine(cursor.x, cursor.y, px, py);
                      }
-                     if ( p.isBead() ) {
-                            g.strokeLine(p.point.x , p.point.y , p.exit.x , p.exit.y); // in-hole
+                     if (p.isBead()) {
+                            g.strokeLine(px, py, ex, ey);
                      }
-                     cursor = p.exit;
+                     cursor = new Vec2(ex, ey);
               }
        }
 
-
-       private void drawHandles(GraphicsContext g , BeadInstance b) {
+       private void drawRing(GraphicsContext g, BeadInstance b, Color c) {
               BeadType t = typeById.get(b.typeId);
-              if ( t == null ) {
+              if (t == null) {
                      return;
               }
-              g.setStroke(Color.web("#ffd54a"));
+              double sx = sX(b.x), sy = sY(b.y), r = t.size * zoom + 4;
+              g.setStroke(c);
               g.setLineWidth(2);
-              g.setLineDashes(4 , 4);
-              g.strokeOval(b.x - t.size - 6 , b.y - t.size - 6 , 2 * t.size + 12 , 2 * t.size + 12);
-              g.setLineDashes(null);
-
-              // hole axis indicator (read-only, no handle)
-              double hx = Math.cos(b.rotation), hy = Math.sin(b.rotation);
-              double hl = t.size + HANDLE_DIST;
-              g.setStroke(Color.web("#4aa3ff"));
-              g.setLineWidth(1.5);
-              g.strokeLine(b.x - hx * t.size , b.y - hy * t.size , b.x + hx * hl , b.y + hy * hl);
-
-              // // hole-rotate handle (top)
-              Vec2 hh = holeRotateHandle(b , t);
-              g.setFill(Color.web("#4aa3ff"));
-              g.fillOval(hh.x - HANDLE_R , hh.y - HANDLE_R , 2 * HANDLE_R , 2 * HANDLE_R);
-
-              // // bead-rotate handle (top)
-              // Vec2 bh = beadRotateHandle(b, t);
-              // g.setFill(Color.web("#ffd54a"));
-              // g.fillOval(bh.x - HANDLE_R, bh.y - HANDLE_R, 2 * HANDLE_R, 2 * HANDLE_R);
+              g.strokeOval(sx - r, sy - r, 2 * r, 2 * r);
        }
 
+       private void drawHandles(GraphicsContext g, BeadInstance b) {
+              BeadType t = typeById.get(b.typeId);
+              if (t == null) {
+                     return;
+              }
+              double sx = sX(b.x), sy = sY(b.y), r = t.size * zoom;
 
-       // ---- TRACK: only the selected pass->next segment is solid; numbered badges
-       // ----
-       private void drawTrackMode(GraphicsContext g) {
-              // faint bead silhouettes so you know where beads are
-              for ( BeadInstance b : project.beads ) {
+              // selection ring
+              g.setStroke(Color.web("#ffd54a"));
+              g.setLineWidth(2);
+              g.setLineDashes(4, 4);
+              g.strokeOval(sx - r - 6, sy - r - 6, 2 * r + 12, 2 * r + 12);
+              g.setLineDashes(null);
+
+              // handle line + dot, drawn along the same axis the hit-test uses
+              double a = b.rotation;
+              double len = r + HANDLE_DIST;
+              double hx = sx + Math.cos(a) * len;
+              double hy = sy + Math.sin(a) * len;
+
+              g.setStroke(Color.web("#4aa3ff"));
+              g.setLineWidth(1.5);
+              g.strokeLine(sx + Math.cos(a) * r, sy + Math.sin(a) * r, hx, hy);
+
+              g.setFill(Color.web("#4aa3ff"));
+              g.fillOval(hx - HANDLE_R, hy - HANDLE_R, 2 * HANDLE_R, 2 * HANDLE_R);
+       }
+
+       private void drawBulbMode(GraphicsContext g) {
+              for (BeadInstance b : project.beads) {
                      BeadType t = typeById.get(b.typeId);
-                     if ( t == null ) {
+                     if (t == null) {
                             continue;
                      }
-                     g.setStroke(Color.rgb(255 , 255 , 255 , 0.18));
+                     double sx = sX(b.x), sy = sY(b.y), r = t.size * zoom;
+                     g.setFill(Color.rgb(255, 255, 255, 0.06));
+                     g.fillOval(sx - r, sy - r, 2 * r, 2 * r);
+                     g.setStroke(Color.rgb(255, 255, 255, 0.22));
                      g.setLineWidth(1);
-                     g.strokeOval(b.x - t.size , b.y - t.size , 2 * t.size , 2 * t.size);
+                     g.strokeOval(sx - r, sy - r, 2 * r, 2 * r);
               }
+              for (ThreadPath tp : project.threads) {
+                     ThreadType tt = threadTypeById.get(tp.typeId);
+                     Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
+                     g.setStroke(col);
+                     g.setLineWidth((tt != null ? tt.thickness : 2) + 3);
+                     g.setLineCap(StrokeLineCap.ROUND);
+                     g.setFill(col);
+                     for (ThreadPath.Pass p : tp.passes) {
+                            if (!p.isBead()) {
+                                   continue;
+                            }
+                            double px = sX(p.point.x), py = sY(p.point.y);
+                            double ex = sX(p.exit.x), ey = sY(p.exit.y);
+                            g.strokeLine(px, py, ex, ey);
+                            g.fillOval(px - 3, py - 3, 6, 6);
+                            g.fillOval(ex - 3, ey - 3, 6, 6);
+                     }
+              }
+       }
 
-              if ( trackThread == null || trackThread.passes.isEmpty() ) {
-                     drawText(g , "No thread. Draw one first." , 24 , 32 , Color.web("#9a9aae"));
+       private void drawTrackMode(GraphicsContext g) {
+              for (BeadInstance b : project.beads) {
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null) {
+                            continue;
+                     }
+                     double sx = sX(b.x), sy = sY(b.y), r = t.size * zoom;
+                     g.setStroke(Color.rgb(255, 255, 255, 0.18));
+                     g.setLineWidth(1);
+                     g.strokeOval(sx - r, sy - r, 2 * r, 2 * r);
+              }
+              if (trackThread == null || trackThread.passes.isEmpty()) {
                      return;
               }
 
@@ -822,64 +1172,38 @@ public class CanvasView extends Pane {
               Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
               double w = tt != null ? tt.thickness : 2;
 
-              // start marker
               ThreadPath.Pass start = trackThread.passes.get(0);
+              double ssx = sX(start.point.x), ssy = sY(start.point.y);
               g.setFill(Color.web("#2ecc71"));
-              g.fillOval(start.point.x - 6 , start.point.y - 6 , 12 , 12);
-              drawText(g , "START" , start.point.x + 10 , start.point.y - 8 , Color.web("#2ecc71"));
+              g.fillOval(ssx - 6, ssy - 6, 12, 12);
 
-              // current pass and next pass
-              int cur = Math.max(0 , Math.min(trackPass , trackThread.passes.size() - 1));
-              int nxt = Math.min(cur + 1 , trackThread.passes.size() - 1);
-
+              int cur = Math.max(0, Math.min(trackPass, trackThread.passes.size() - 1));
+              int nxt = Math.min(cur + 1, trackThread.passes.size() - 1);
               ThreadPath.Pass cp = trackThread.passes.get(cur);
               ThreadPath.Pass np = trackThread.passes.get(nxt);
 
-              // solid ONLY between current pass exit and next pass entry,
-              // plus the in-hole segment of the next pass so you see it go through.
+              double cex = sX(cp.exit.x), cey = sY(cp.exit.y);
+              double npx = sX(np.point.x), npy = sY(np.point.y);
               g.setStroke(col);
               g.setLineWidth(w + 1.5);
-              g.setLineCap(StrokeLineCap.ROUND);
-              g.strokeLine(cp.exit.x , cp.exit.y , np.point.x , np.point.y);
-              if ( np.isBead() ) {
-                     g.strokeLine(np.point.x , np.point.y , np.exit.x , np.exit.y);
+              g.strokeLine(cex, cey, npx, npy);
+              if (np.isBead()) {
+                     g.strokeLine(npx, npy, sX(np.exit.x), sY(np.exit.y));
               }
 
-              // numbered badges for ALL passes (order = thread order)
-              for ( int i = 0 ; i < trackThread.passes.size() ; i++ ) {
+              for (int i = 0; i < trackThread.passes.size(); i++) {
                      ThreadPath.Pass p = trackThread.passes.get(i);
-                     Color bg;
-                     if ( i == cur ) {
-                            bg = Color.web("#ffd54a"); // current
-                     } else if ( i == nxt ) {
-                            bg = Color.web("#4aa3ff"); // next
-                     } else {
-                            bg = Color.rgb(255 , 255 , 255 , 0.22);
-                     }
+                     double px = sX(p.point.x), py = sY(p.point.y);
+                     Color bg = (i == cur) ? Color.web("#ffd54a")
+                                   : (i == nxt) ? Color.web("#4aa3ff")
+                                                 : Color.rgb(255, 255, 255, 0.22);
                      g.setFill(bg);
-                     g.fillOval(p.point.x - 10 , p.point.y - 10 , 20 , 20);
+                     g.fillOval(px - 10, py - 10, 20, 20);
                      g.setFill(Color.web("#1e1e22"));
-                     drawTextCentered(g , String.valueOf(i + 1) , p.point.x , p.point.y , 12 , FontWeight.BOLD);
+                     g.setFont(Font.font("Segoe UI", FontWeight.BOLD, 12));
+                     String s = String.valueOf(i + 1);
+                     g.fillText(s, px - s.length() * 3.6, py + 4);
               }
-
-              // prev/next hint near the current pass
-              drawText(g , "pass " + (cur + 1) + " -> " + (nxt + 1) ,
-                      cp.point.x + 14 , cp.point.y + 18 , Color.web("#ffd54a"));
-       }
-
-
-       private static void drawText(GraphicsContext g , String s , double x , double y , Color c) {
-              g.setFill(c);
-              g.setFont(Font.font("Segoe UI" , FontWeight.NORMAL , 12));
-              g.fillText(s , x , y);
-       }
-
-
-       private static void drawTextCentered(GraphicsContext g , String s , double cx , double cy ,
-               double size , FontWeight weight) {
-              g.setFont(Font.font("Segoe UI" , weight , size));
-              double w = s.length() * size * 0.6;
-              g.fillText(s , cx - w / 2 , cy + size * 0.35);
        }
 
 }
