@@ -1,0 +1,84 @@
+.root {
+    -fx-font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    -fx-base: #1e1e22;
+    -fx-background: #1e1e22;
+}
+
+.sidebar {
+    -fx-background-color: #23232a;
+    -fx-border-color: transparent #141418 transparent transparent;
+    -fx-border-width: 0 1 0 0;
+}
+
+.bulb-toggle {
+    -fx-background-color: #2e2e37;
+    -fx-text-fill: #e8e8ee;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12;
+    -fx-font-size: 13px;
+    -fx-cursor: hand;
+}
+.bulb-toggle:selected {
+    -fx-background-color: #ffd54a;
+    -fx-text-fill: #1e1e22;
+}
+
+.tab-pane .tab-header-area .tab-header-background {
+    -fx-background-color: #23232a;
+}
+.tab-pane .tab {
+    -fx-background-color: #2a2a32;
+    -fx-background-radius: 8 8 0 0;
+}
+.tab-pane .tab:selected {
+    -fx-background-color: #3a3a46;
+}
+.tab-pane .tab .tab-label {
+    -fx-text-fill: #cfcfe0;
+    -fx-font-size: 12px;
+}
+
+.bead-chip {
+    -fx-background-color: #2a2a32;
+    -fx-background-radius: 10;
+    -fx-border-color: #3a3a46;
+    -fx-border-radius: 10;
+    -fx-cursor: hand;
+}
+.bead-chip:hover {
+    -fx-background-color: #33333d;
+    -fx-border-color: #ffd54a;
+}
+.bead-chip-label {
+    -fx-text-fill: #cfcfe0;
+    -fx-font-size: 11px;
+}
+
+.scroll-pane {
+    -fx-background-color: transparent;
+}
+.scroll-pane .viewport {
+    -fx-background-color: transparent;
+}
+
+.section-label {
+    -fx-text-fill: #9a9aae;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-padding: 4 0 2 0;
+}
+.thread-btn, .tool-btn {
+    -fx-background-color: #2a2a32;
+    -fx-text-fill: #cfcfe0;
+    -fx-background-radius: 8;
+    -fx-padding: 8 10;
+    -fx-alignment: center-left;
+    -fx-cursor: hand;
+}
+.thread-btn:selected, .tool-btn:selected {
+    -fx-background-color: #3a3a46;
+    -fx-border-color: #ffd54a;
+    -fx-border-radius: 8;
+}
+.thread-label { -fx-text-fill: #cfcfe0; -fx-font-size: 12px; }
+.hint { -fx-text-fill: #77778a; -fx-font-size: 11px; }
