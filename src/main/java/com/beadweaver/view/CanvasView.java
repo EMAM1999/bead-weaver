@@ -139,17 +139,27 @@ public class CanvasView extends Pane {
        }
 
        public void startNewThread() {
+              finishThread(); // commit any in-progress thread (kept in project)
               this.tool = Tool.THREAD;
               this.activeThread = new ThreadPath("t" + System.nanoTime(), currentThreadTypeId);
-              this.project.threads.add(activeThread);
+              this.project.threads.add(activeThread); // saved immediately
+              fireChanged();
               redraw();
        }
 
        public void finishThread() {
               if (activeThread != null && activeThread.passes.isEmpty()) {
-                     project.threads.remove(activeThread);
+                     project.threads.remove(activeThread); // drop empty threads
               }
               activeThread = null;
+              fireChanged();
+              redraw();
+       }
+
+       /** Resume editing an existing thread (e.g. from a list in the sidebar). */
+       public void resumeThread(ThreadPath tp) {
+              this.tool = Tool.THREAD;
+              this.activeThread = tp;
               redraw();
        }
 
@@ -236,7 +246,7 @@ public class CanvasView extends Pane {
               if (tool == Tool.THREAD) {
                      if (activeThread == null)
                             startNewThread();
-                     appendPass(e.getX(), e.getY());
+                     appendPass(e.getX(), e.getY(), e.isAltDown());
                      redraw();
                      return;
               }
@@ -249,7 +259,7 @@ public class CanvasView extends Pane {
         * A click during threading: append a bead pass if on a bead, else a free
         * waypoint.
         */
-       private void appendPass(double x, double y) {
+       private void appendPass(double x, double y, boolean altDown) {
               ThreadPath.Pass prev = activeThread.passes.isEmpty()
                             ? null
                             : activeThread.passes.get(activeThread.passes.size() - 1);
@@ -259,13 +269,11 @@ public class CanvasView extends Pane {
               if (b != null) {
                      BeadType t = typeById.get(b.typeId);
                      activeThread.passes.add(ThreadRouter.passThrough(b, t, from));
-                     // FIX
-              // } else if (altDown) {
-              //        activeThread.passes.add(new ThreadPath.Pass(null, new Vec2(x, y), new Vec2(x, y)));
-              } else {
+              } else if (altDown) {
                      Vec2 p = new Vec2(x, y);
                      activeThread.passes.add(new ThreadPath.Pass(null, p, p));
               }
+              // else: ignore empty-space click
        }
 
        private void onDragged(MouseEvent e) {
@@ -282,16 +290,18 @@ public class CanvasView extends Pane {
                                    break;
                             case ROTATE_BEAD: {
                                    double a = Math.atan2(e.getY() - selectedBead.y, e.getX() - selectedBead.x);
-                                   selectedBead.rotation = dragStartBeadRotation + (a - dragStartAngle);
+                                   double delta = a - dragStartAngle;
+                                   selectedBead.rotation = dragStartBeadRotation + delta;
+                                   selectedBead.holeAngle = dragStartHoleAngle + delta; // hole rotates WITH the bead
                                    redraw();
                                    break;
                             }
-                            case ROTATE_HOLE: {
-                                   double a = Math.atan2(e.getY() - selectedBead.y, e.getX() - selectedBead.x);
-                                   selectedBead.holeAngle = dragStartHoleAngle + (a - dragStartAngle);
-                                   redraw();
-                                   break;
-                            }
+                            // case ROTATE_HOLE: {
+                            // double a = Math.atan2(e.getY() - selectedBead.y, e.getX() - selectedBead.x);
+                            // selectedBead.holeAngle = dragStartHoleAngle + (a - dragStartAngle);
+                            // redraw();
+                            // break;
+                            // }
                      }
               } else if (tool == Tool.ERASE) {
                      eraseAt(e.getX(), e.getY());
@@ -302,7 +312,7 @@ public class CanvasView extends Pane {
               if (trackOn)
                      return;
               if (tool == Tool.SELECT) {
-                     if (dragMode == DragMode.MOVE_BEAD || dragMode == DragMode.ROTATE_HOLE) {
+                     if (dragMode == DragMode.MOVE_BEAD || dragMode == DragMode.ROTATE_BEAD) {
                             rebuildBeadPasses(selectedBead);
                      }
                      dragMode = DragMode.NONE;
@@ -319,16 +329,35 @@ public class CanvasView extends Pane {
        private void rebuildBeadPasses(BeadInstance bead) {
               if (bead == null)
                      return;
+              BeadType t = typeById.get(bead.typeId);
+              if (t == null)
+                     return;
               for (ThreadPath tp : project.threads) {
                      for (int i = 0; i < tp.passes.size(); i++) {
                             ThreadPath.Pass p = tp.passes.get(i);
                             if (p.beadId == null || !p.beadId.equals(bead.id))
                                    continue;
-                            BeadType t = typeById.get(bead.typeId);
-                            if (t == null)
-                                   continue;
-                            Vec2 from = (i == 0) ? null : tp.passes.get(i - 1).exit;
-                            ThreadPath.Pass fresh = ThreadRouter.passThrough(bead, t, from);
+
+                            // find nearest previous BEAD pass (skip free waypoints)
+                            Vec2 ref = null;
+                            for (int j = i - 1; j >= 0; j--) {
+                                   ThreadPath.Pass q = tp.passes.get(j);
+                                   if (q.isBead()) {
+                                          ref = q.exit;
+                                          break;
+                                   }
+                            }
+                            // fallback: nearest next bead's entry
+                            if (ref == null) {
+                                   for (int j = i + 1; j < tp.passes.size(); j++) {
+                                          ThreadPath.Pass q = tp.passes.get(j);
+                                          if (q.isBead()) {
+                                                 ref = q.point;
+                                                 break;
+                                          }
+                                   }
+                            }
+                            ThreadPath.Pass fresh = ThreadRouter.passThrough(bead, t, ref);
                             p.point = fresh.point;
                             p.exit = fresh.exit;
                      }
@@ -443,26 +472,35 @@ public class CanvasView extends Pane {
               }
 
               if (project.bulbOn) {
-                     // x-ray: only in-hole segments + hole markers (unchanged concept)
+                     // bead silhouettes (so you can see where beads are)
+                     for (BeadInstance b : project.beads) {
+                            BeadType t = typeById.get(b.typeId);
+                            if (t == null)
+                                   continue;
+                            g.setFill(Color.rgb(255, 255, 255, 0.06));
+                            g.fillOval(b.x - t.size, b.y - t.size, 2 * t.size, 2 * t.size);
+                            g.setStroke(Color.rgb(255, 255, 255, 0.22));
+                            g.setLineWidth(1);
+                            g.strokeOval(b.x - t.size, b.y - t.size, 2 * t.size, 2 * t.size);
+                     }
+
+                     // thread: ONLY the in-hole segments, thick + bright
                      for (ThreadPath tp : project.threads) {
                             ThreadType tt = threadTypeById.get(tp.typeId);
                             Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
                             double w = tt != null ? tt.thickness : 2;
                             g.setStroke(col);
-                            g.setLineWidth(w + 1.5);
+                            g.setLineWidth(w + 3);
+                            g.setLineCap(StrokeLineCap.ROUND);
                             for (ThreadPath.Pass p : tp.passes) {
-                                   if (p.isBead())
-                                          g.strokeLine(p.point.x, p.point.y, p.exit.x, p.exit.y);
+                                   if (!p.isBead())
+                                          continue;
+                                   g.strokeLine(p.point.x, p.point.y, p.exit.x, p.exit.y);
+                                   // endpoint dots so the segment is visible even for tiny holes
+                                   g.setFill(col);
+                                   g.fillOval(p.point.x - 3, p.point.y - 3, 6, 6);
+                                   g.fillOval(p.exit.x - 3, p.exit.y - 3, 6, 6);
                             }
-                     }
-                     for (BeadInstance b : project.beads) {
-                            BeadType t = typeById.get(b.typeId);
-                            if (t == null)
-                                   continue;
-                            g.setFill(Color.rgb(255, 255, 255, 0.10));
-                            g.fillOval(b.x - t.size, b.y - t.size, 2 * t.size, 2 * t.size);
-                            g.setStroke(Color.rgb(255, 255, 255, 0.25));
-                            g.strokeOval(b.x - t.size, b.y - t.size, 2 * t.size, 2 * t.size);
                      }
                      return;
               }
@@ -514,19 +552,17 @@ public class CanvasView extends Pane {
               g.strokeOval(b.x - t.size - 6, b.y - t.size - 6, 2 * t.size + 12, 2 * t.size + 12);
               g.setLineDashes(null);
 
+              // hole axis indicator (read-only, no handle)
               double hx = Math.cos(b.holeAngle), hy = Math.sin(b.holeAngle);
               double hl = t.size + HANDLE_DIST;
               g.setStroke(Color.web("#4aa3ff"));
               g.setLineWidth(1.5);
               g.strokeLine(b.x - hx * t.size, b.y - hy * t.size, b.x + hx * hl, b.y + hy * hl);
 
+              // bead-rotate handle (top)
               Vec2 bh = beadRotateHandle(b, t);
               g.setFill(Color.web("#ffd54a"));
               g.fillOval(bh.x - HANDLE_R, bh.y - HANDLE_R, 2 * HANDLE_R, 2 * HANDLE_R);
-
-              Vec2 hh = holeRotateHandle(b, t);
-              g.setFill(Color.web("#4aa3ff"));
-              g.fillOval(hh.x - HANDLE_R, hh.y - HANDLE_R, 2 * HANDLE_R, 2 * HANDLE_R);
        }
 
        // ---- TRACK: only the selected pass->next segment is solid; numbered badges
