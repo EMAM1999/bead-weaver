@@ -3,6 +3,7 @@ package com.beadweaver.view;
 import com.beadweaver.model.Project;
 import com.beadweaver.model.ThreadType;
 import javafx.geometry.Insets;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.ToggleGroup;
@@ -37,36 +38,40 @@ public class ThreadTab extends VBox {
             btn.setToggleGroup(tg);
             btn.setMaxWidth(Double.MAX_VALUE);
             btn.getStyleClass().add("thread-btn");
-            btn.setOnAction(e -> {
-                canvas.currentThreadTypeId = t.id;
-                canvas.setTool(CanvasView.Tool.DRAW_THREAD);
-            });
+            btn.setOnAction(e -> canvas.setThreadType(t.id));
             typeList.getChildren().add(btn);
         }
         getChildren().add(typeList);
 
-        Label toolsLabel = new Label("Tool");
-        toolsLabel.getStyleClass().add("section-label");
-        getChildren().add(toolsLabel);
+        Label how = new Label(
+                "Click New Thread, then click beads (or empty space) in order. " +
+                        "Right-click or Finish to end. Alt+click empty space to place a free bend.");
+        how.setWrapText(true);
+        how.getStyleClass().add("hint");
+        getChildren().add(how);
+
+        Button newThread = new Button("＋  New thread");
+        Button finish = new Button("■  Finish thread");
+        newThread.setMaxWidth(Double.MAX_VALUE);
+        finish.setMaxWidth(Double.MAX_VALUE);
+        newThread.getStyleClass().add("tool-btn");
+        finish.getStyleClass().add("tool-btn");
+        newThread.setOnAction(e -> canvas.startNewThread());
+        finish.setOnAction(e -> canvas.finishThread());
+        getChildren().addAll(newThread, finish);
 
         ToggleGroup toolGroup = new ToggleGroup();
-        ToggleButton draw = new ToggleButton("✏  Draw thread");
-        ToggleButton erase = new ToggleButton("⌫  Erase thread");
         ToggleButton select = new ToggleButton("↖  Select / Move bead");
-        for (ToggleButton b : new ToggleButton[]{draw, erase, select}) {
-            b.setToggleGroup(toolGroup);
-            b.setMaxWidth(Double.MAX_VALUE);
-            b.getStyleClass().add("tool-btn");
-        }
+        ToggleButton erase = new ToggleButton("⌫  Erase thread");
+        select.setToggleGroup(toolGroup);
+        erase.setToggleGroup(toolGroup);
         select.setSelected(true);
-        draw.setOnAction(e -> canvas.setTool(CanvasView.Tool.DRAW_THREAD));
-        erase.setOnAction(e -> canvas.setTool(CanvasView.Tool.ERASE));
+        select.setMaxWidth(Double.MAX_VALUE);
+        erase.setMaxWidth(Double.MAX_VALUE);
+        select.getStyleClass().add("tool-btn");
+        erase.getStyleClass().add("tool-btn");
         select.setOnAction(e -> canvas.setTool(CanvasView.Tool.SELECT));
-        getChildren().addAll(draw, erase, select);
-
-        Label hint = new Label("Hold Alt while drawing to skip snapping.");
-        hint.setWrapText(true);
-        hint.getStyleClass().add("hint");
-        getChildren().add(hint);
+        erase.setOnAction(e -> canvas.setTool(CanvasView.Tool.ERASE));
+        getChildren().addAll(select, erase);
     }
 }

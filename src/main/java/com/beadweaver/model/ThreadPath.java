@@ -6,23 +6,20 @@ import java.util.List;
 public class ThreadPath {
     public String id;
     public String typeId;
-    /** Snapped polyline actually rendered. */
-    public List<Vec2> points = new ArrayList<Vec2>();
-    /** Original free-drawn stroke (used for re-routing when beads move). */
-    public List<Vec2> rawPoints = new ArrayList<Vec2>();
-    public List<String> beadIds = new ArrayList<String>();
-    public List<HoleSegment> holeSegments = new ArrayList<HoleSegment>();
+    /** The passes, in order. A pass is either a bead hole or a free waypoint. */
+    public List<Pass> passes = new ArrayList<Pass>();
 
     public ThreadPath() {}
     public ThreadPath(String id, String typeId) { this.id = id; this.typeId = typeId; }
 
-    public static class HoleSegment {
-        public String beadId;
-        public Vec2 entry;
-        public Vec2 exit;
-        public HoleSegment() {}
-        public HoleSegment(String beadId, Vec2 entry, Vec2 exit) {
-            this.beadId = beadId; this.entry = entry; this.exit = exit;
+    public static class Pass {
+        public String beadId;   // null => free waypoint (no bead)
+        public Vec2 point;      // where the thread enters: hole side or free point
+        public Vec2 exit;       // where it leaves: opposite hole side (== point if free)
+        public Pass() {}
+        public Pass(String beadId, Vec2 point, Vec2 exit) {
+            this.beadId = beadId; this.point = point; this.exit = exit;
         }
+        public boolean isBead() { return beadId != null; }
     }
 }

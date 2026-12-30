@@ -22,6 +22,7 @@ public class SidebarView extends VBox {
     private final Project project;
     private final CanvasView canvasView;
     private final ToggleButton bulb = new ToggleButton("\uD83D\uDCA1  Show thread only");
+    private final ToggleButton track = new ToggleButton("\uD83D\uDD0E  Track thread");
 
     public SidebarView(Project project, CanvasView canvasView) {
         this.project = project;
@@ -38,10 +39,24 @@ public class SidebarView extends VBox {
         bulb.getStyleClass().add("bulb-toggle");
         bulb.setSelected(project.bulbOn);
         bulb.setOnAction(e -> {
+            if (bulb.isSelected()) {
+                track.setSelected(false);
+                canvasView.setTrackMode(false);
+            }
             project.bulbOn = bulb.isSelected();
             canvasView.redraw();
         });
-        getChildren().add(bulb);
+
+        track.setMaxWidth(Double.MAX_VALUE);
+        track.getStyleClass().add("bulb-toggle");
+        track.setOnAction(e -> {
+            if (track.isSelected()) {
+                bulb.setSelected(false);
+                project.bulbOn = false;
+            }
+            canvasView.setTrackMode(track.isSelected());
+        });
+        getChildren().addAll(bulb, track);
 
         TabPane tabs = new TabPane();
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
