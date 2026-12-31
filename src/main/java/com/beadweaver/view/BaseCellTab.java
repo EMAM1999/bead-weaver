@@ -177,7 +177,8 @@ public class BaseCellTab extends VBox {
             cell.beads.add(nb);
         }
         // copy any thread whose passes all lie within the selected beads
-        cell.thread = extractInternalThread(selected, cx, cy);
+        // FIX selection thread
+        // cell.thread = extractInternalThread(selected, cx, cy);
 
         project.cells.add(cell);
         refreshCellList();

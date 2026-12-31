@@ -40,9 +40,13 @@ import java.util.Map;
 
 public class CanvasView extends Pane {
 
-       private BeadInstance connectFirst;   // first endpoint bead (in cell A)
+       private boolean marqueeAdditive = false;
+       private BeadInstance connectFirst; // first endpoint bead (in cell A)
        private String connectFirstThreadId; // thread id we'll append to
        private com.beadweaver.controller.History history;
+       private double marqueeStartScreenX = 0, marqueeStartScreenY = 0;
+       private double marqueeCurScreenX = 0, marqueeCurScreenY = 0;
+       private boolean marqueeActive = false;
 
 
        public void attachHistory(com.beadweaver.controller.History h) {
@@ -82,7 +86,7 @@ public class CanvasView extends Pane {
               connectFirst = null;
               connectFirstThreadId = null;
               if ( trackOn ) {
-                     setTrackMode(true);   // re-pick first thread, or null
+                     setTrackMode(true); // re-pick first thread, or null
               }
               recomputeGroupCenter();
               indexTypes();
@@ -97,13 +101,18 @@ public class CanvasView extends Pane {
               commitHistory();
        }
 
+
+       private boolean isAltDown(MouseEvent e) {
+              return e.getButton() != MouseButton.SECONDARY;
+       }
+
        // ---------- enums ----------
        public enum Tool {
               SELECT, THREAD, ERASE, HAND, CONNECT
        }
 
        private enum DragMode {
-              NONE, MOVE_BEAD, ROTATE_BEAD, ROTATE_GROUP, PAN
+              NONE, MOVE_BEAD, ROTATE_BEAD, ROTATE_GROUP, PAN, MARQUEE
        }
 
        // ---------- constants ----------
@@ -244,8 +253,8 @@ public class CanvasView extends Pane {
                       javafx.scene.control.Alert.AlertType.CONFIRMATION ,
                       "Discard current project? Unsaved changes will be lost." ,
                       javafx.scene.control.ButtonType.OK , javafx.scene.control.ButtonType.CANCEL);
-              return a.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL)
-                      == javafx.scene.control.ButtonType.OK;
+              return a.showAndWait()
+                      .orElse(javafx.scene.control.ButtonType.CANCEL) == javafx.scene.control.ButtonType.OK;
        }
 
 
@@ -279,7 +288,7 @@ public class CanvasView extends Pane {
               redraw();
               fireChanged();
               if ( history != null ) {
-                     history.reset(this.project);   // baseline = current state, no commit
+                     history.reset(this.project); // baseline = current state, no commit
               }
        }
 
@@ -526,13 +535,13 @@ public class CanvasView extends Pane {
                                    break;
                             case THREAD:
                                    boolean onBead = beadAt(w.x , w.y) != null;
-                                   if ( !onBead && !e.isAltDown() ) {
-                                          return;   // nothing to do
+                                   if ( !onBead && !isAltDown(e) ) {
+                                          return; // nothing to do
                                    }
                                    if ( activeThread == null ) {
                                           startNewThread();
                                    }
-                                   appendPass(w.x , w.y , e.isAltDown());       // appendPass calls fresh()
+                                   appendPass(w.x , w.y , isAltDown(e)); // appendPass calls fresh()
                                    break;
                             case ERASE:
                                    eraseAt(w.x , w.y);
@@ -623,34 +632,37 @@ public class CanvasView extends Pane {
                      return;
               }
 
-              // 2) per-bead hole-rotate handle (only when one bead selected)
+              // 2) per-bead rotate handle (only when exactly one bead is selected)
               if ( selectedBead != null && isOnBeadHandle(e.getX() , e.getY()) ) {
                      dragMode = DragMode.ROTATE_BEAD;
                      BeadInstance b = selectedBead;
                      dragStartAngle = Math.atan2(w.y - b.y , w.x - b.x);
                      dragStartBeadRotation = b.rotation;
-                     // dragStartHoleAngle = b.holeAngle;
+//                     dragStartHoleAngle = b.holeAngle;
                      return;
               }
 
               // 3) bead hit
               BeadInstance hit = beadAt(w.x , w.y);
               if ( hit == null ) {
+                     // start rubber-band selection
+                     marqueeActive = true;
+                     marqueeStartScreenX = e.getX();
+                     marqueeStartScreenY = e.getY();
+                     marqueeCurScreenX = e.getX();
+                     marqueeCurScreenY = e.getY();
+                     dragMode = DragMode.MARQUEE;
                      if ( !e.isControlDown() ) {
                             selectedBead = null;
                             multiSelected.clear();
                             recomputeGroupCenter();
-                            redraw();
                      }
+                     redraw();
                      return;
               }
-              if ( e.isAltDown() ) {
-                     CellInstance ci = instanceOf(hit);
-                     if ( ci != null ) {
-                            selectInstance(ci);
-                            return;
-                     }
-              }
+
+              // Ctrl+click: toggle individual bead in multi-selection (works for any bead,
+              // including instance beads — lets you refine a selection one by one)
               if ( e.isControlDown() ) {
                      if ( multiSelected.contains(hit) ) {
                             multiSelected.remove(hit);
@@ -663,7 +675,21 @@ public class CanvasView extends Pane {
                      return;
               }
 
-              // clicked a bead inside the existing group -> group move
+              // Plain click on a bead that belongs to a cell instance → select the whole
+              // instance
+              CellInstance ci = instanceOf(hit);
+              if ( ci != null ) {
+                     selectInstance(ci);
+                     // start a group move immediately (drag right after click moves the group)
+                     dragMode = DragMode.MOVE_BEAD;
+                     dragGroupOffsets.clear();
+                     for ( BeadInstance b : multiSelected ) {
+                            dragGroupOffsets.put(b , new Vec2(w.x - b.x , w.y - b.y));
+                     }
+                     return;
+              }
+
+              // Plain click on a bead that is already in the multi-selection → group move
               if ( multiSelected.contains(hit) ) {
                      selectedBead = hit;
                      dragMode = DragMode.MOVE_BEAD;
@@ -674,7 +700,7 @@ public class CanvasView extends Pane {
                      return;
               }
 
-              // single move
+              // Plain click on a loose bead → single select + move
               multiSelected.clear();
               selectedBead = hit;
               recomputeGroupCenter();
@@ -766,6 +792,12 @@ public class CanvasView extends Pane {
                                    redraw();
                                    break;
                             }
+                            case MARQUEE:
+                                   marqueeCurScreenX = e.getX();
+                                   marqueeCurScreenY = e.getY();
+                                   marqueeAdditive = e.isControlDown();
+                                   redraw();
+                                   break;
                             default:
                                    break;
                      }
@@ -807,6 +839,45 @@ public class CanvasView extends Pane {
                                    // groupOrigHoleAngles.clear();
                                    groupOrigRotations.clear();
                                    break;
+                            case MARQUEE: {
+                                   marqueeActive = false;
+
+                                   // screen-space rectangle → world-space rectangle
+                                   double x1 = Math.min(marqueeStartScreenX , marqueeCurScreenX);
+                                   double y1 = Math.min(marqueeStartScreenY , marqueeCurScreenY);
+                                   double x2 = Math.max(marqueeStartScreenX , marqueeCurScreenX);
+                                   double y2 = Math.max(marqueeStartScreenY , marqueeCurScreenY);
+
+                                   Vec2 tl = toWorld(x1 , y1);
+                                   Vec2 br = toWorld(x2 , y2);
+                                   double wx1 = Math.min(tl.x , br.x), wy1 = Math.min(tl.y , br.y);
+                                   double wx2 = Math.max(tl.x , br.x), wy2 = Math.max(tl.y , br.y);
+
+                                   // If it was just a click (tiny drag), treat as deselect (already done on press)
+                                   boolean tiny = Math.abs(marqueeCurScreenX - marqueeStartScreenX) < 3
+                                           && Math.abs(marqueeCurScreenY - marqueeStartScreenY) < 3;
+                                   if ( !tiny ) {
+                                          java.util.Set<BeadInstance> added = new java.util.HashSet<>();
+                                          for ( BeadInstance b : project.beads ) {
+                                                 if ( b.x >= wx1 && b.x <= wx2 && b.y >= wy1 && b.y <= wy2 ) {
+                                                        added.add(b);
+                                                 }
+                                          }
+                                          // replace or add based on Ctrl (Ctrl state is not available here,
+                                          // so we use: if the current multiSelected is empty we replace anyway)
+                                          // For a "replace" vs "add" behaviour we store it on press:
+                                          if ( !marqueeAdditive ) {
+                                                 multiSelected.clear();
+                                          }
+                                          multiSelected.addAll(added);
+                                          recomputeGroupCenter();
+                                          if ( !multiSelected.isEmpty() ) {
+                                                 selectedBead = multiSelected.get(0);
+                                          }
+                                   }
+                                   redraw();
+                                   break;
+                            }
                             default:
                                    break;
                      }
@@ -1010,7 +1081,7 @@ public class CanvasView extends Pane {
        }
 
 
-       private void appendPass(double x , double y , boolean altDown) {
+       private void appendPass(double x , double y , boolean finish) {
               ThreadPath.Pass prev = activeThread.passes.isEmpty()
                       ? null
                       : activeThread.passes.get(activeThread.passes.size() - 1);
@@ -1020,7 +1091,7 @@ public class CanvasView extends Pane {
               if ( b != null ) {
                      BeadType t = typeById.get(b.typeId);
                      activeThread.passes.add(ThreadRouter.passThrough(b , t , from));
-              } else if ( altDown ) {
+              } else if ( finish ) {
                      Vec2 p = new Vec2(x , y);
                      activeThread.passes.add(new ThreadPath.Pass(null , p , p));
               }
@@ -1239,6 +1310,19 @@ public class CanvasView extends Pane {
               }
               if ( selectedBead != null && tool == Tool.SELECT ) {
                      drawHandles(g , selectedBead);
+              }
+              if ( marqueeActive ) {
+                     double x1 = Math.min(marqueeStartScreenX , marqueeCurScreenX);
+                     double y1 = Math.min(marqueeStartScreenY , marqueeCurScreenY);
+                     double w = Math.abs(marqueeCurScreenX - marqueeStartScreenX);
+                     double h = Math.abs(marqueeCurScreenY - marqueeStartScreenY);
+                     g.setStroke(Color.web("#4aa3ff"));
+                     g.setLineWidth(1.5);
+                     g.setLineDashes(6 , 6);
+                     g.setFill(Color.web("#4aa3ff" , 0.10));
+                     g.fillRect(x1 , y1 , w , h);
+                     g.strokeRect(x1 , y1 , w , h);
+                     g.setLineDashes(null);
               }
        }
 

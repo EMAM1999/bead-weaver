@@ -28,9 +28,9 @@ public class SidebarView extends VBox {
         this.project = project;
         this.canvasView = canvasView;
 
-        setPrefWidth(280);
-        setMinWidth(280);
-        setMaxWidth(280);
+        setPrefWidth(300);
+        setMinWidth(300);
+        setMaxWidth(300);
         setSpacing(10);
         setPadding(new Insets(12));
         getStyleClass().add("sidebar");
