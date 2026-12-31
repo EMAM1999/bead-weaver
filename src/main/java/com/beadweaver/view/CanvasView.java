@@ -328,6 +328,10 @@ public class CanvasView extends Pane {
               fresh();
        }
 
+       public Canvas exportCanvas() {
+              return canvas;
+       }
+
        public void resumeThread(ThreadPath tp) {
               this.tool = Tool.THREAD;
               this.activeThread = tp;
@@ -853,6 +857,35 @@ public class CanvasView extends Pane {
        // ======================================================================
        // Geometry helpers — the single source of truth for handles
        // ======================================================================
+       /**
+        * Thread thickness derived from the smallest physical hole RADIUS among the
+        * beads this thread passes through. A thread must fit through every hole it
+        * enters, so diameter(thread) <= diameter(hole) = 2 * holeRadius.
+        * Uses 80% of the largest possible diameter to leave clearance.
+        * Falls back to the thread type's stored thickness when the thread has no
+        * bead passes (a decorative line between waypoints only).
+        */
+       private double derivedThreadThickness(ThreadPath tp) {
+              double minHoleRadius = Double.MAX_VALUE;
+              for (ThreadPath.Pass p : tp.passes) {
+                     if (!p.isBead())
+                            continue;
+                     BeadInstance b = findBead(p.beadId);
+                     if (b == null)
+                            continue;
+                     BeadType t = typeById.get(b.typeId);
+                     if (t == null)
+                            continue;
+                     double r = t.effectiveHoleRadius();
+                     if (r < minHoleRadius)
+                            minHoleRadius = r;
+              }
+              if (minHoleRadius == Double.MAX_VALUE) {
+                     ThreadType tt = threadTypeById.get(tp.typeId);
+                     return tt != null ? tt.thickness : 2;
+              }
+              return (2 * minHoleRadius) * 0.8;
+       }
 
        /** Screen-space centre of the per-bead rotate handle. */
        private Vec2 beadHandleScreen(BeadInstance b, BeadType t) {
@@ -1345,7 +1378,7 @@ public class CanvasView extends Pane {
        private void drawThread(GraphicsContext g, ThreadPath tp, boolean highlight) {
               ThreadType tt = threadTypeById.get(tp.typeId);
               Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
-              double w = tt != null ? tt.thickness : 2;
+              double w = derivedThreadThickness(tp);
 
               g.setStroke(col);
               g.setLineWidth(highlight ? w + 1 : w);
@@ -1422,7 +1455,7 @@ public class CanvasView extends Pane {
                      ThreadType tt = threadTypeById.get(tp.typeId);
                      Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
                      g.setStroke(col);
-                     g.setLineWidth((tt != null ? tt.thickness : 2) + 3);
+                     g.setLineWidth(derivedThreadThickness(tp) + 3);
                      g.setLineCap(StrokeLineCap.ROUND);
                      g.setFill(col);
                      for (ThreadPath.Pass p : tp.passes) {
@@ -1455,7 +1488,7 @@ public class CanvasView extends Pane {
 
               ThreadType tt = threadTypeById.get(trackThread.typeId);
               Color col = tt != null ? Color.web(tt.color) : Color.WHITE;
-              double w = tt != null ? tt.thickness : 2;
+              double w = derivedThreadThickness(trackThread);
 
               ThreadPath.Pass start = trackThread.passes.get(0);
               double ssx = sX(start.point.x), ssy = sY(start.point.y);

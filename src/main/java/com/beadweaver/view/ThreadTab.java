@@ -17,8 +17,7 @@ public class ThreadTab extends VBox {
        private final Project project;
        private final CanvasView canvas;
 
-
-       public ThreadTab(Project project , CanvasView canvas) {
+       public ThreadTab(Project project, CanvasView canvas) {
               this.project = project;
               this.canvas = canvas;
               setSpacing(10);
@@ -30,13 +29,13 @@ public class ThreadTab extends VBox {
 
               VBox typeList = new VBox(6);
               ToggleGroup tg = new ToggleGroup();
-              for ( final ThreadType t : project.threadTypes ) {
+              for (final ThreadType t : project.threadTypes) {
                      ToggleButton btn = new ToggleButton();
-                     Circle dot = new Circle(7 , Color.web(t.color));
+                     Circle dot = new Circle(7, Color.web(t.color));
                      dot.setStroke(Color.web("#888"));
-                     Label name = new Label(t.color + "  (" + t.thickness + "px)");
+                     Label name = new Label(t.color);
                      name.getStyleClass().add("thread-label");
-                     btn.setGraphic(new HBox(8 , dot , name));
+                     btn.setGraphic(new HBox(8, dot, name));
                      btn.setToggleGroup(tg);
                      btn.setMaxWidth(Double.MAX_VALUE);
                      btn.getStyleClass().add("thread-btn");
@@ -46,8 +45,8 @@ public class ThreadTab extends VBox {
               getChildren().add(typeList);
 
               Label how = new Label(
-                      "Click New Thread, then click beads (or empty space) in order. "
-                      + "Right-click or Finish to end. Alt+click empty space to place a free bend.");
+                            "Click New Thread, then click beads (or empty space) in order. "
+                                          + "Right-click or Finish to end. Alt+click empty space to place a free bend.");
               how.setWrapText(true);
               how.getStyleClass().add("hint");
               getChildren().add(how);
@@ -60,7 +59,7 @@ public class ThreadTab extends VBox {
               finish.getStyleClass().add("tool-btn");
               newThread.setOnAction(e -> canvas.startNewThread());
               finish.setOnAction(e -> canvas.finishThread());
-              getChildren().addAll(newThread , finish);
+              getChildren().addAll(newThread, finish);
 
               ToggleGroup toolGroup = new ToggleGroup();
               ToggleButton select = new ToggleButton("↖  Select / Move bead");
@@ -74,7 +73,7 @@ public class ThreadTab extends VBox {
               erase.getStyleClass().add("tool-btn");
               select.setOnAction(e -> canvas.setTool(CanvasView.Tool.SELECT));
               erase.setOnAction(e -> canvas.setTool(CanvasView.Tool.ERASE));
-              getChildren().addAll(select , erase);
+              getChildren().addAll(select, erase);
 
               ToggleButton connect = new ToggleButton("🔗  Connect cells");
               connect.setToggleGroup(toolGroup);

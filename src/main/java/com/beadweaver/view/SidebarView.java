@@ -90,7 +90,7 @@ public class SidebarView extends VBox {
         Canvas c = new Canvas(size, size);
         GraphicsContext g = c.getGraphicsContext2D();
         BeadRenderer.draw(g, t, size / 2, size / 2, 0, true);
-        Label name = new Label(t.name);
+        Label name = new Label(t.name + "_" + t.effectiveHoleRadius());
         name.getStyleClass().add("bead-chip-label");
         box.getChildren().addAll(c, name);
         box.setOnDragDetected(e -> {
