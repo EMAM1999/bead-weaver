@@ -34,15 +34,14 @@ public class App extends Application {
        private MinimapView minimap;
        private Stage stage;
 
-
        @Override
        public void start(Stage stage) {
               this.stage = stage;
               this.project = ProjectFactory.newDefault();
 
               canvas = new CanvasView(project);
-              SidebarView sidebar = new SidebarView(project , canvas);
-              minimap = new MinimapView(project , canvas);
+              SidebarView sidebar = new SidebarView(project, canvas);
+              minimap = new MinimapView(project, canvas);
               ToolbarView toolbar = new ToolbarView(canvas);
 
               History history = new History(project);
@@ -53,8 +52,8 @@ public class App extends Application {
                      minimap.refresh();
               });
 
-              StackPane center = new StackPane(canvas , toolbar);
-              StackPane.setAlignment(toolbar , Pos.BOTTOM_CENTER);
+              StackPane center = new StackPane(canvas, toolbar);
+              StackPane.setAlignment(toolbar, Pos.BOTTOM_CENTER);
 
               BorderPane root = new BorderPane();
               root.setLeft(sidebar);
@@ -62,16 +61,16 @@ public class App extends Application {
               root.setRight(minimap);
               root.setTop(buildMenuBar());
 
-              Scene scene = new Scene(root , 1200 , 760);
+              Scene scene = new Scene(root, 1200, 760);
               scene.getStylesheets().add(
-                      App.class.getResource("/com/beadweaver/style.css").toExternalForm());
+                            App.class.getResource("/com/beadweaver/style.css").toExternalForm());
 
               // Ctrl+Z / Ctrl+Y (event filter so it fires before node handlers)
-              scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED , e -> {
-                     if ( e.isControlDown() && e.getCode() == KeyCode.Z ) {
+              scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+                     if (e.isControlDown() && e.getCode() == KeyCode.Z) {
                             canvas.doUndo();
                             e.consume();
-                     } else if ( e.isControlDown() && e.getCode() == KeyCode.Y ) {
+                     } else if (e.isControlDown() && e.getCode() == KeyCode.Y) {
                             canvas.doRedo();
                             e.consume();
                      }
@@ -86,21 +85,19 @@ public class App extends Application {
                      minimap.refresh();
               });
               stage.setOnCloseRequest(ev -> {
-                     if ( !confirmDiscard() ) {
+                     if (!confirmDiscard()) {
                             ev.consume();
                      }
               });
        }
-
 
        private MenuBar buildMenuBar() {
               Menu file = new Menu("File");
 
               MenuItem newItem = new MenuItem("New");
               newItem.setOnAction(e -> {
-                     if ( !confirmDiscard() ) {
+                     if (!confirmDiscard())
                             return;
-                     }
                      project = ProjectFactory.newDefault();
                      canvas.replaceProject(project);
                      minimap.refresh();
@@ -112,11 +109,10 @@ public class App extends Application {
               open.setOnAction(e -> {
                      FileChooser fc = new FileChooser();
                      fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-                             "BeadWeaver project (*.beadproj)" , "*.beadproj"));
+                                   "BeadWeaver project (*.beadproj)", "*.beadproj"));
                      File f = fc.showOpenDialog(stage);
-                     if ( f == null ) {
+                     if (f == null)
                             return;
-                     }
                      try {
                             Project loaded = ProjectIO.load(f);
                             project = loaded;
@@ -124,61 +120,94 @@ public class App extends Application {
                             minimap.refresh();
                             currentFile = f;
                             stage.setTitle("BeadWeaver — " + f.getName());
-                     } catch ( Exception ex ) {
+                     } catch (Exception ex) {
                             canvas.showToast("Failed to open: " + ex.getMessage());
                      }
               });
 
               MenuItem save = new MenuItem("Save");
               save.setOnAction(e -> {
-                     if ( currentFile == null ) {
+                     if (currentFile == null)
                             saveAs();
-                     } else {
+                     else
                             saveTo(currentFile);
-                     }
               });
 
               MenuItem saveAs = new MenuItem("Save As…");
               saveAs.setOnAction(e -> saveAs());
 
-              file.getItems().addAll(newItem , open , save , saveAs);
-              return new MenuBar(file);
-       }
+              file.getItems().addAll(newItem, open, save, saveAs);
 
+              // ---- Export menu ----
+              Menu export = new Menu("Export");
+
+              MenuItem asPng = new MenuItem("As PNG…");
+              asPng.setOnAction(e -> {
+                     FileChooser fc = new FileChooser();
+                     fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("PNG image (*.png)", "*.png"));
+                     fc.setInitialFileName("beadweaver.png");
+                     File f = fc.showSaveDialog(stage);
+                     if (f == null)
+                            return;
+                     if (!f.getName().toLowerCase().endsWith(".png")) {
+                            f = new File(f.getAbsolutePath() + ".png");
+                     }
+                     try {
+                            // canvasView exposes its Canvas — see CanvasView.exportCanvas()
+                            com.beadweaver.io.Exporter.exportPng(canvas.exportCanvas(), f);
+                            canvas.showToast("PNG saved: " + f.getName());
+                     } catch (Exception ex) {
+                            canvas.showToast("PNG export failed: " + ex.getMessage());
+                     }
+              });
+
+              MenuItem asDetails = new MenuItem("Component details…");
+              asDetails.setOnAction(e -> {
+                     String text = com.beadweaver.io.Exporter.buildDetailsText(project);
+                     com.beadweaver.view.DetailsDialog.show(text);
+              });
+
+              export.getItems().addAll(asPng, asDetails);
+
+              // ---- Help menu ----
+              Menu help = new Menu("Help");
+              MenuItem guide = new MenuItem("User guide…");
+              guide.setOnAction(e -> com.beadweaver.view.HelpDialog.show());
+              help.getItems().add(guide);
+
+              return new MenuBar(file, export, help);
+       }
 
        private boolean confirmDiscard() {
-              Alert a = new Alert(Alert.AlertType.CONFIRMATION ,
-                      "Discard current project? Unsaved changes will be lost." ,
-                      ButtonType.OK , ButtonType.CANCEL);
+              Alert a = new Alert(Alert.AlertType.CONFIRMATION,
+                            "Discard current project? Unsaved changes will be lost.",
+                            ButtonType.OK, ButtonType.CANCEL);
               return a.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
        }
-
 
        private void saveAs() {
               FileChooser fc = new FileChooser();
               fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(
-                      "BeadWeaver project (*.beadproj)" , "*.beadproj"));
+                            "BeadWeaver project (*.beadproj)", "*.beadproj"));
               File f = fc.showSaveDialog(stage);
-              if ( f == null ) {
+              if (f == null) {
                      return;
               }
-              if ( !f.getName().endsWith(".beadproj") ) {
+              if (!f.getName().endsWith(".beadproj")) {
                      f = new File(f.getAbsolutePath() + ".beadproj");
               }
               saveTo(f);
        }
 
-
        private void saveTo(File f) {
               try {
-                     ProjectIO.save(project , f);
+                     ProjectIO.save(project, f);
                      currentFile = f;
                      stage.setTitle("BeadWeaver — " + f.getName());
-              } catch ( IOException ex ) {
+              } catch (IOException ex) {
                      canvas.showToast("Save failed: " + ex.getMessage());
               }
        }
-
 
        public static void main(String[] args) {
               launch(args);
