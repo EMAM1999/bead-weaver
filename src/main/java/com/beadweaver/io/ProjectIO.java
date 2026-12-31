@@ -8,11 +8,14 @@ import java.io.File;
 import java.io.IOException;
 
 public final class ProjectIO {
-    private ProjectIO() {}
+    private ProjectIO() {
+    }
 
+    // in src/main/java/com/beadweaver/io/ProjectIO.java
     private static ObjectMapper mapper() {
         ObjectMapper m = new ObjectMapper();
-        m.enable(SerializationFeature.INDENT_OUTPUT);
+        m.enable(com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT);
+        m.configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         return m;
     }
 
